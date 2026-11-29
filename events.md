@@ -62,7 +62,7 @@ Sent once when the stream opens, before any other frame.
   "version": "1.4.0",
   "instance_id": "0123456789abcdef0123456789abcdef",
   "storage_space": { "data": "ok", "home": "low" },
-  "publishes": ["session.task", "bot.changed", "session.agent_usage", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed"]
+  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed"]
 }
 ```
 
@@ -326,7 +326,7 @@ Refetch: `GET /v1/projects/{project}/list`.
 
 ### session.agent_usage
 
-Usage stored for an external agent on this conversation changed: new token totals, a finished agent turn, a rate-limit update during the run, or a background read of the Claude account the conversation asked for. Optional: listed in `ready.publishes`.
+Usage stored for an external agent on this conversation changed: new token totals, a finished agent turn, a rate-limit update during the run, or a background read of the account the conversation asked for. Optional: listed in `ready.publishes`.
 
 ```json
 {
@@ -336,6 +336,36 @@ Usage stored for an external agent on this conversation changed: new token total
 ```
 
 Refetch: `GET /v1/sessions/{id}/agent-usage`.
+
+### agents.account_usage
+
+An external agent's cached account quota changed or a background account-quota refresh settled (after a stale-while-revalidate refresh, a manual refresh, or a live Codex rate-limit delta). Optional: listed in `ready.publishes`.
+
+```json
+{
+  "type": "agents.account_usage",
+  "agent": "codex"
+}
+```
+
+No `session_id`. `agent` is the external agent id (`codex`, `claude`, etc.).
+
+Refetch: `GET /v1/local-agents/account-usage` (or `GET /v1/local-agents/{agent}/account-usage` / `GET /v1/sessions/{id}/agent-usage`).
+
+### providers.quota
+
+A configured provider's cached official balance settled or new HTTP rate-limit headers were captured from a model response. Optional: listed in `ready.publishes`.
+
+```json
+{
+  "type": "providers.quota",
+  "provider_id": "deepseek"
+}
+```
+
+No `session_id`. `provider_id` is the configured provider id.
+
+Refetch: an administrator reads `GET /v1/providers/quotas`.
 
 ### plugins.changed
 

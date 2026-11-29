@@ -16,6 +16,15 @@ Each entry:
     - What changed (endpoint, field or event).
       Migration: what a client must do.
 
+## api_version 8 (Gyres 0.135.0)
+
+- `GET /v1/local-agents/{agent}/account-usage` now answers `403` to a
+  non-administrator key when that agent's `allow_members` is false (the
+  default). It used to answer any key.
+  Migration: with an ordinary access key, treat `403` as "no account data
+  for this agent" and hide its quota, or ask an administrator to turn on
+  `allow_members` for the agent.
+
 ## api_version 7 (Gyres 0.132.0)
 
 - `PUT /v1/sessions/{id}/settings` in a project's Coordinator chat: `target`

@@ -31,13 +31,13 @@ File search and reference listing walk the working directory and then each addit
 Auth: any key
 Effect: Lists one directory on the Core host. Nothing is created, except that an existing project's library directory is created when `path` is that library and it is missing.
 
-Query: `path` (absolute path on the Core host; omitted or empty lists the home directory, or `400` when that directory cannot be named). `files` (`1` includes files). `hidden` (`1` includes names that start with `.`; only affects `items`). `limit` (present switches to one page; an integer, values below 1 become 1, values above 2000 become 2000; a non-numeric value becomes 1). `offset` (page start, used only with `limit`; omitted or non-numeric is 0; a negative value selects from the start). `ignore` (`1`, and only with `limit` on an absolute path, drops `.git` and names excluded by ignore files).
+Query: `path` (absolute path on the Core host; omitted or empty lists the home directory, or `400` when that directory cannot be named; on Windows a bare drive letter such as `D:` is normalized to `D:\`). `files` (`1` includes files in `items`). `dirs_only` (`1` populates `items` with directories only; takes precedence over `files`). `hidden` (`1` includes hidden names — names starting with `.`, and on Windows entries with the Hidden or System file attribute — only affects `items`). `limit` (present switches to one page; an integer, values below 1 become 1, values above 2000 become 2000; a non-numeric value becomes 1). `offset` (page start, used only with `limit`; omitted or non-numeric is 0; a negative value selects from the start). `ignore` (`1`, and only with `limit` on an absolute path, drops `.git` and names excluded by ignore files).
 
 Request: no body.
 
 Response: `200`
 
-Without `limit`, directory paths only. `entries` lists subdirectories, including names that start with `.`, up to the first 2000 names the filesystem returns. `truncated` is true when the directory has more than 2000 names.
+Without `limit`, directory paths only. `entries` lists subdirectories, including hidden names, up to the first 2000 names the filesystem returns. `truncated` is true when the directory has more than 2000 names. `os` is the Core host operating system (`darwin`, `linux`, `windows`, etc.), `home` is the Core host user home directory when available, and `roots` lists quick-access starting points for this host (`kind` is `home`, `drive` for ready Windows logical drives, `volume` for mounted volumes/mount directories, or `root` for `/`).
 
 ```json
 {
@@ -45,11 +45,17 @@ Without `limit`, directory paths only. `entries` lists subdirectories, including
   "parent": "/home/example",
   "entries": ["/home/example/project/src"],
   "truncated": false,
-  "host": "core"
+  "host": "core",
+  "os": "linux",
+  "home": "/home/example",
+  "roots": [
+    { "name": "Home", "path": "/home/example", "kind": "home" },
+    { "name": "/", "path": "/", "kind": "root" }
+  ]
 }
 ```
 
-With `files=1`, `items` is added: directories first, then regular files, each sorted by name. A symlink is followed. Names that start with `.` are omitted unless `hidden=1`. Anything that is not a file or directory is omitted. One element of `items`:
+With `files=1` or `dirs_only=1`, `items` is added (always an array, `[]` when empty): directories first, then regular files (when `files=1` without `dirs_only=1`), each sorted case-insensitively by name. A symlink is followed. Hidden entries (names starting with `.`, and on Windows entries carrying the Hidden or System attribute) are omitted unless `hidden=1`, in which case those entries carry `"hidden": true`. Anything that is not a file or directory is omitted. One element of `items`:
 
 ```json
 {
@@ -61,9 +67,9 @@ With `files=1`, `items` is added: directories first, then regular files, each so
 }
 ```
 
-`kind` is `dir` or `file`. `size` is bytes. `mtime` is Unix seconds. `host` is the Core machine's host name, or `""` when it cannot be read. `parent` is the parent directory. `path` and every path in `entries` and `items` are absolute on the Core host.
+`kind` is `dir` or `file`. `size` is bytes. `mtime` is Unix seconds. `hidden` is present and `true` when the entry is hidden and was included via `hidden=1`. `host` is the Core machine's host name, or `""` when it cannot be read. `parent` is the parent directory. `path` and every path in `entries`, `roots`, and `items` are absolute on the Core host.
 
-With `limit`, the same object also has `total` and `offset`. `total` counts names after the hidden and ignore filters, before the page. `offset` echoes the requested offset. The page is directories first, then files, sorted by lower-case name and then by the original name. Only that page is stat'ed: `entries` holds the directory paths on the page, and `items` holds both kinds. A name that cannot be stat'ed is counted in `total` and left out of the page. `truncated` is true when the directory has more than 20000 names, before filtering. Symlinks are followed; a symlink that is not a file or directory is left out. `ignore=1` drops `.git` and names excluded by `.gitignore`, `.ignore`, `.rgignore`, and `.git/info/exclude`, collected from the nearest git root down to this directory.
+With `limit`, the same object also has `total` and `offset` (`roots` is omitted). `total` counts names after the hidden and ignore filters, before the page. `offset` echoes the requested offset. The page is directories first, then files, sorted by lower-case name and then by the original name. Only that page is stat'ed: `entries` holds the directory paths on the page, and `items` holds both kinds (with `"hidden": true` on hidden entries when `hidden=1`). A name that cannot be stat'ed is counted in `total` and left out of the page. `truncated` is true when the directory has more than 20000 names, before filtering. Symlinks are followed; a symlink that is not a file or directory is left out. `ignore=1` drops `.git` and names excluded by `.gitignore`, `.ignore`, `.rgignore`, and `.git/info/exclude`, collected from the nearest git root down to this directory.
 
 Errors:
 

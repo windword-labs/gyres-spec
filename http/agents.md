@@ -39,7 +39,7 @@ An account object:
 
 - `kind`: `chatgpt`, `api_key`, `subscription` or `unknown`.
 - `plan`: omitted when empty.
-- `windows`: rate-limit windows, or `[]`. For Codex, `id` is `5h` for 300 minutes, `weekly` for 10080, otherwise `Nd`, `Nh` or `Nm` from the length, or `primary` / `secondary` when the length is missing. A window with no length and `used_percent` 0 is left out. For Claude, `id` is the limit kind Claude names (`session`, `weekly_all`, `weekly_scoped`, and any later kind as sent), several windows may share an `id`, and there is no `duration_mins`; `label` is the model a scoped limit applies to, `severity` is Claude's level (`normal` or a warning level) and `is_active` is true for the limit Claude marks active. Each of these three is omitted when empty or false, and Codex sends none of them. `resets_at` is UTC, omitted when unknown. `duration_mins` is omitted when unknown.
+- `windows`: rate-limit windows, or `[]`. For Codex, main windows use `id` `5h` for 300 minutes, `weekly` for 10080, otherwise `Nd`, `Nh` or `Nm` from the length, or `primary` / `secondary` when the length is missing; secondary per-model buckets use `<limit_id>:<window_id>` with `label` naming the bucket (its display name, else the limit id). A window with no length and `used_percent` 0 is left out. For Claude, `id` is the limit kind Claude names (`session`, `weekly_all`, `weekly_scoped`, and any later kind as sent), several windows may share an `id`, and there is no `duration_mins`; `label` is the model a scoped limit applies to, `severity` is Claude's level (`normal` or a warning level) and `is_active` is true for the limit Claude marks active. Each of `label`, `severity` and `is_active` is omitted when empty or false. `resets_at` is UTC, omitted when unknown. `duration_mins` is omitted when unknown.
 - `credits`: omitted when the account has none. `balance` is the agent's own credit unit, not a currency, and is omitted when it is not a number. `has_credits` and `unlimited` are booleans.
 - `unavailable_reason`: `not_signed_in`, `api_key` or `not_supported`. Omitted when `kind` is `chatgpt` and nothing is wrong. This is why `windows` is empty.
 - `updated_at`: UTC time of the last successful read, omitted when there is none.
@@ -64,18 +64,45 @@ Response: `200`, agents in listing order (`codex`, `grok`, `pi`, `claude`, `curs
       "path": "/opt/homebrew/bin/codex",
       "version": "0.163.0",
       "signed_in": true,
+      "plan": "pro",
+      "auth_method": "chatgpt",
       "checked_at": "2026-11-20T08:00:00Z",
-      "checking": false
+      "checking": false,
+      "capabilities": {
+        "steering": true,
+        "terminal": true,
+        "session_usage": true,
+        "account_quota": true,
+        "unattended": false
+      }
     },
-    {"id": "grok", "label": "Grok", "enabled": false, "installed": false, "signed_in": null, "checked_at": null, "checking": false}
+    {
+      "id": "grok",
+      "label": "Grok",
+      "enabled": false,
+      "installed": false,
+      "signed_in": null,
+      "checked_at": null,
+      "checking": false,
+      "capabilities": {
+        "steering": false,
+        "terminal": true,
+        "session_usage": true,
+        "account_quota": true,
+        "unattended": true
+      }
+    }
   ]
 }
 ```
 
 - `installed`, `path`, `version`: the install the saved settings resolve to now. `path` and `version` are omitted when nothing is found; `version` falls back to the last detection's when the probe gave none.
 - `signed_in`: the last finished detection's `installed` and `logged_in`, `null` when there has been none (an agent that was never enabled or checked). For pi and dsh it means at least one usable model. Never an account name, token or key.
+- `plan`: the subscription plan or tier from the last detection, omitted when empty.
+- `auth_method`: the sign-in method from the last detection (for example `chatgpt`, `apiKey`, `claude.ai`, `api_key`, `oauth_token`), omitted when empty.
 - `checked_at`: when that detection finished (UTC), or `null`. `checking`: a detection is running.
 - `error`: the last detection's error, omitted when none.
+- `capabilities`: feature flags supported for this agent (`steering`, `terminal`, `session_usage`, `account_quota`, `unattended`).
 
 ### GET /v1/codex/settings
 
@@ -903,7 +930,7 @@ Events: none.
 ### GET /v1/sessions/{id}/agent-usage
 
 Auth: any key
-Effect: Returns the Codex, Grok or Claude usage of one conversation, plus that agent's account quota. Any other conversation, including pi, answers with empty parts. Codex account data may wait on a read shared with the account route, up to 20 seconds; a failed read keeps the previous account. Claude account data waits only for the first read since Core started (up to 30 seconds); later an answer older than 60 seconds is served while it is read again, and that read announces `session.agent_usage` for this conversation.
+Effect: Returns the Codex, Grok, Claude, pi or dsh usage of one conversation, plus that agent's account quota when supported. Any other conversation answers with empty parts. Codex and Claude account data persist across restarts, wait only when no snapshot exists yet (up to 20 seconds for Codex, 30 seconds for Claude), and serve stale-while-revalidate afterwards while refreshing in the background (announcing `session.agent_usage` and `agents.account_usage`). pi reports session token/cost usage and dsh reports context occupancy; both return `account: null`.
 
 Path: `id` conversation id, `2026-10-14T12-02-00_` plus a UUID. An unknown id or a conversation that does not exist is `404`.
 
@@ -962,12 +989,63 @@ Errors:
 
 Events: none.
 
+### GET /v1/local-agents/account-usage
+
+Auth: any key (non-administrator keys see only agents whose "Allow non-administrators" setting is on; administrators see every registered agent)
+Effect: Returns the cached or persisted account-quota snapshot of every visible external agent in listing order without blocking on upstream probes. When an enabled agent that supports `account_quota` has no snapshot yet or its snapshot is older than 60 seconds, Core starts a shared background refresh, returns `checking: true`, and publishes `agents.account_usage` when the refresh settles.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "agents": [
+    {
+      "id": "codex",
+      "label": "Codex",
+      "enabled": true,
+      "installed": true,
+      "signed_in": true,
+      "checking": false,
+      "capabilities": {
+        "steering": true,
+        "terminal": true,
+        "session_usage": true,
+        "account_quota": true,
+        "unattended": false
+      },
+      "account": {
+        "kind": "chatgpt",
+        "plan": "pro",
+        "windows": [
+          {"id": "5h", "used_percent": 42, "resets_at": "2026-10-14T18:00:00Z", "duration_mins": 300},
+          {"id": "weekly", "used_percent": 87, "resets_at": "2026-10-18T00:00:00Z", "duration_mins": 10080}
+        ],
+        "credits": {"balance": 62500, "has_credits": true, "unlimited": false},
+        "updated_at": "2026-10-14T12:00:00Z"
+      }
+    }
+  ]
+}
+```
+
+- `signed_in`: the last finished detection's sign-in state, or `null` before any detection.
+- `checking`: `true` while an account-quota refresh is running for this agent.
+- `capabilities`: the agent's capability flags (`steering`, `terminal`, `session_usage`, `account_quota`, `unattended`).
+- `account`: the account object described above, or `null` when the agent is disabled, does not support `account_quota`, or has no snapshot yet.
+- `error`: the most recent failed account-quota refresh error, omitted when empty. Any previous successful `account` stays populated alongside `error`.
+
+Errors: none beyond authentication.
+
+Events: `agents.account_usage` when a triggered background refresh settles.
+
 ### GET /v1/local-agents/{agent}/account-usage
 
-Auth: any key
-Effect: Returns the same account object as the conversation usage route, before a conversation exists. `codex` may wait on the shared read (20 seconds, at most once a minute; a failed read keeps the last account). `grok` does not start Grok; it answers from the last detection. `claude` shares the conversation route's cache and waits only for the first read.
+Auth: any key (admin for an agent that does not allow non-administrators)
+Effect: Returns the same account object as the conversation usage route, before a conversation exists. `codex` and `claude` persist their last successful snapshot across restarts, wait only when no snapshot exists yet (up to 20 seconds for Codex, 30 seconds for Claude), and serve stale-while-revalidate immediately afterwards while refreshing in the background (publishing `agents.account_usage` when done). `grok` does not start Grok; it answers from the last detection.
 
-Path: `agent` is `codex`, `grok` or `claude`.
+Path: `agent` is an agent that supports `account_quota` (`codex`, `grok`, or `claude`).
 
 Request: no body.
 
@@ -1000,11 +1078,59 @@ null
 
 Errors:
 
+- `403` non-administrator key when the agent does not allow non-administrators
 - `404` unknown external agent
 
-`pi`, `claude` and any other name use this same `404`.
+`pi`, `cursor`, `dsh` and any other name without `account_quota` use this same `404`.
 
-Events: none.
+Events: `agents.account_usage` when a background refresh settles.
+
+### POST /v1/local-agents/{agent}/account-usage/refresh
+
+Auth: any key (admin for an agent that does not allow non-administrators)
+Effect: Forces a fresh account-quota probe for one enabled agent, bypassing the 60-second cache TTL (concurrent refreshes share one probe), persists any updated snapshot, and returns the updated entry. If the probe fails, any previously cached `account` is preserved and `error` describes the failure.
+
+Path: `agent` is an agent that supports `account_quota` (`codex`, `grok`, or `claude`).
+
+Request: no body.
+
+Response: `200`, one entry matching the item shape of `GET /v1/local-agents/account-usage`.
+
+```json
+{
+  "id": "codex",
+  "label": "Codex",
+  "enabled": true,
+  "installed": true,
+  "signed_in": true,
+  "checking": false,
+  "capabilities": {
+    "steering": true,
+    "terminal": true,
+    "session_usage": true,
+    "account_quota": true,
+    "unattended": false
+  },
+  "account": {
+    "kind": "chatgpt",
+    "plan": "pro",
+    "windows": [
+      {"id": "5h", "used_percent": 42, "resets_at": "2026-10-14T18:00:00Z", "duration_mins": 300}
+    ],
+    "credits": {"balance": 62500, "has_credits": true, "unlimited": false},
+    "updated_at": "2026-10-14T12:00:00Z"
+  }
+}
+```
+
+Errors:
+
+- `400` agent is disabled in settings
+- `403` non-administrator key when the agent does not allow non-administrators
+- `404` unknown external agent
+- `500` saved settings cannot be read
+
+Events: `agents.account_usage` when the refresh settles.
 
 ### GET /v1/local-agents/{agent}/terminal-sessions
 

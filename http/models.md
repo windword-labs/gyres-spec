@@ -747,6 +747,79 @@ Errors:
 
 Events: `chat_defaults.changed` when the Settings default model changed; otherwise none.
 
+### GET /v1/providers/quotas
+
+Auth: admin
+Effect: Returns the latest quota and balance view for every enabled configured provider that either supports an official balance endpoint (`https://api.deepseek.com/user/balance` or `https://openrouter.ai/api/v1/key`, validated strictly against the official HTTPS host with redirects disabled) or has passively captured HTTP rate-limit headers (`x-ratelimit-*`, `anthropic-ratelimit-*`, `Retry-After`) from Core's own model requests. Balance probes are cached for 5 minutes and never block this response: when a balance-capable provider is cold or stale, Core starts a shared background refresh, returns `checking: true`, and publishes `providers.quota` when it settles. API keys are never returned or included in errors.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "providers": [
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "protocol": "openai",
+      "supports_balance": true,
+      "balance_source": "deepseek",
+      "checking": false,
+      "balance": {
+        "source": "deepseek",
+        "available": true,
+        "balances": [
+          { "currency": "CNY", "total": 100, "granted": 0, "topped_up": 100 }
+        ],
+        "updated_at": "2026-11-29T12:00:00Z"
+      },
+      "rate_limits": {
+        "model": "deepseek-chat",
+        "status": 200,
+        "buckets": [
+          { "kind": "requests", "limit": 500, "remaining": 498, "resets_at": "2026-11-29T12:01:00Z" },
+          { "kind": "tokens", "limit": 1000000, "remaining": 985000, "resets_at": "2026-11-29T12:01:00Z" }
+        ],
+        "observed_at": "2026-11-29T12:00:00Z"
+      }
+    }
+  ]
+}
+```
+
+- `providers` is `[]` when no enabled provider has an official balance source or captured rate-limit headers.
+- `supports_balance`: `true` when the provider points to a supported official HTTPS host and has an API key configured. `balance_source` (`deepseek` or `openrouter`) is omitted when `false`.
+- `checking`: `true` while a balance probe is in flight.
+- `balance`: normalized balance object or `null`. For DeepSeek: `source` (`deepseek`), `available`, `balances[]` (`currency`, `total`, optional `granted`, optional `topped_up`), `updated_at`. For OpenRouter: `source` (`openrouter`), `currency` (`USD`), optional `limit`, `remaining`, `limit_reset`, `usage`, `usage_daily`, `usage_weekly`, `usage_monthly`, `is_free_tier`, `updated_at`.
+- `rate_limits`: latest passively observed HTTP rate-limit headers or `null`. `buckets[]` entries carry `kind` (`requests`, `tokens`, `input_tokens`, or `output_tokens`) and optional `limit`, `remaining`, `resets_at`. `retry_after_at` is present when the response included `Retry-After`.
+- `error`: redacted error from the most recent failed balance probe, omitted when empty. Any previous successful `balance` stays populated alongside `error`.
+
+Errors:
+
+- `500` provider settings cannot be read
+
+Events: `providers.quota` when a background balance refresh settles or new rate-limit headers are captured.
+
+### POST /v1/providers/{id}/quota/refresh
+
+Auth: admin
+Effect: Forces a fresh official balance probe for one enabled provider, bypassing the 5-minute cache TTL (concurrent refreshes share one probe), and returns the updated provider quota entry. If the probe fails, any previously cached `balance` is preserved and `error` describes the redacted failure.
+
+Path: `id` is the provider's configured id.
+
+Request: no body.
+
+Response: `200`, one entry matching the item shape of `GET /v1/providers/quotas`.
+
+Errors:
+
+- `400` provider is disabled, has no API key configured, or does not point to a supported official balance host
+- `404` provider not found
+- `500` provider settings cannot be read
+
+Events: `providers.quota` when the refresh settles.
+
 ### PUT /v1/recap-settings
 
 Auth: admin

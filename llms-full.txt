@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v0.134.0. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v0.135.0. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -841,7 +841,7 @@ An account object:
 
 - `kind`: `chatgpt`, `api_key`, `subscription` or `unknown`.
 - `plan`: omitted when empty.
-- `windows`: rate-limit windows, or `[]`. For Codex, `id` is `5h` for 300 minutes, `weekly` for 10080, otherwise `Nd`, `Nh` or `Nm` from the length, or `primary` / `secondary` when the length is missing. A window with no length and `used_percent` 0 is left out. For Claude, `id` is the limit kind Claude names (`session`, `weekly_all`, `weekly_scoped`, and any later kind as sent), several windows may share an `id`, and there is no `duration_mins`; `label` is the model a scoped limit applies to, `severity` is Claude's level (`normal` or a warning level) and `is_active` is true for the limit Claude marks active. Each of these three is omitted when empty or false, and Codex sends none of them. `resets_at` is UTC, omitted when unknown. `duration_mins` is omitted when unknown.
+- `windows`: rate-limit windows, or `[]`. For Codex, main windows use `id` `5h` for 300 minutes, `weekly` for 10080, otherwise `Nd`, `Nh` or `Nm` from the length, or `primary` / `secondary` when the length is missing; secondary per-model buckets use `<limit_id>:<window_id>` with `label` naming the bucket (its display name, else the limit id). A window with no length and `used_percent` 0 is left out. For Claude, `id` is the limit kind Claude names (`session`, `weekly_all`, `weekly_scoped`, and any later kind as sent), several windows may share an `id`, and there is no `duration_mins`; `label` is the model a scoped limit applies to, `severity` is Claude's level (`normal` or a warning level) and `is_active` is true for the limit Claude marks active. Each of `label`, `severity` and `is_active` is omitted when empty or false. `resets_at` is UTC, omitted when unknown. `duration_mins` is omitted when unknown.
 - `credits`: omitted when the account has none. `balance` is the agent's own credit unit, not a currency, and is omitted when it is not a number. `has_credits` and `unlimited` are booleans.
 - `unavailable_reason`: `not_signed_in`, `api_key` or `not_supported`. Omitted when `kind` is `chatgpt` and nothing is wrong. This is why `windows` is empty.
 - `updated_at`: UTC time of the last successful read, omitted when there is none.
@@ -866,18 +866,45 @@ Response: `200`, agents in listing order (`codex`, `grok`, `pi`, `claude`, `curs
       "path": "/opt/homebrew/bin/codex",
       "version": "0.163.0",
       "signed_in": true,
+      "plan": "pro",
+      "auth_method": "chatgpt",
       "checked_at": "2026-11-20T08:00:00Z",
-      "checking": false
+      "checking": false,
+      "capabilities": {
+        "steering": true,
+        "terminal": true,
+        "session_usage": true,
+        "account_quota": true,
+        "unattended": false
+      }
     },
-    {"id": "grok", "label": "Grok", "enabled": false, "installed": false, "signed_in": null, "checked_at": null, "checking": false}
+    {
+      "id": "grok",
+      "label": "Grok",
+      "enabled": false,
+      "installed": false,
+      "signed_in": null,
+      "checked_at": null,
+      "checking": false,
+      "capabilities": {
+        "steering": false,
+        "terminal": true,
+        "session_usage": true,
+        "account_quota": true,
+        "unattended": true
+      }
+    }
   ]
 }
 ```
 
 - `installed`, `path`, `version`: the install the saved settings resolve to now. `path` and `version` are omitted when nothing is found; `version` falls back to the last detection's when the probe gave none.
 - `signed_in`: the last finished detection's `installed` and `logged_in`, `null` when there has been none (an agent that was never enabled or checked). For pi and dsh it means at least one usable model. Never an account name, token or key.
+- `plan`: the subscription plan or tier from the last detection, omitted when empty.
+- `auth_method`: the sign-in method from the last detection (for example `chatgpt`, `apiKey`, `claude.ai`, `api_key`, `oauth_token`), omitted when empty.
 - `checked_at`: when that detection finished (UTC), or `null`. `checking`: a detection is running.
 - `error`: the last detection's error, omitted when none.
+- `capabilities`: feature flags supported for this agent (`steering`, `terminal`, `session_usage`, `account_quota`, `unattended`).
 
 ### GET /v1/codex/settings
 
@@ -1705,7 +1732,7 @@ Events: none.
 ### GET /v1/sessions/{id}/agent-usage
 
 Auth: any key
-Effect: Returns the Codex, Grok or Claude usage of one conversation, plus that agent's account quota. Any other conversation, including pi, answers with empty parts. Codex account data may wait on a read shared with the account route, up to 20 seconds; a failed read keeps the previous account. Claude account data waits only for the first read since Core started (up to 30 seconds); later an answer older than 60 seconds is served while it is read again, and that read announces `session.agent_usage` for this conversation.
+Effect: Returns the Codex, Grok, Claude, pi or dsh usage of one conversation, plus that agent's account quota when supported. Any other conversation answers with empty parts. Codex and Claude account data persist across restarts, wait only when no snapshot exists yet (up to 20 seconds for Codex, 30 seconds for Claude), and serve stale-while-revalidate afterwards while refreshing in the background (announcing `session.agent_usage` and `agents.account_usage`). pi reports session token/cost usage and dsh reports context occupancy; both return `account: null`.
 
 Path: `id` conversation id, `2026-10-14T12-02-00_` plus a UUID. An unknown id or a conversation that does not exist is `404`.
 
@@ -1764,12 +1791,63 @@ Errors:
 
 Events: none.
 
+### GET /v1/local-agents/account-usage
+
+Auth: any key (non-administrator keys see only agents whose "Allow non-administrators" setting is on; administrators see every registered agent)
+Effect: Returns the cached or persisted account-quota snapshot of every visible external agent in listing order without blocking on upstream probes. When an enabled agent that supports `account_quota` has no snapshot yet or its snapshot is older than 60 seconds, Core starts a shared background refresh, returns `checking: true`, and publishes `agents.account_usage` when the refresh settles.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "agents": [
+    {
+      "id": "codex",
+      "label": "Codex",
+      "enabled": true,
+      "installed": true,
+      "signed_in": true,
+      "checking": false,
+      "capabilities": {
+        "steering": true,
+        "terminal": true,
+        "session_usage": true,
+        "account_quota": true,
+        "unattended": false
+      },
+      "account": {
+        "kind": "chatgpt",
+        "plan": "pro",
+        "windows": [
+          {"id": "5h", "used_percent": 42, "resets_at": "2026-10-14T18:00:00Z", "duration_mins": 300},
+          {"id": "weekly", "used_percent": 87, "resets_at": "2026-10-18T00:00:00Z", "duration_mins": 10080}
+        ],
+        "credits": {"balance": 62500, "has_credits": true, "unlimited": false},
+        "updated_at": "2026-10-14T12:00:00Z"
+      }
+    }
+  ]
+}
+```
+
+- `signed_in`: the last finished detection's sign-in state, or `null` before any detection.
+- `checking`: `true` while an account-quota refresh is running for this agent.
+- `capabilities`: the agent's capability flags (`steering`, `terminal`, `session_usage`, `account_quota`, `unattended`).
+- `account`: the account object described above, or `null` when the agent is disabled, does not support `account_quota`, or has no snapshot yet.
+- `error`: the most recent failed account-quota refresh error, omitted when empty. Any previous successful `account` stays populated alongside `error`.
+
+Errors: none beyond authentication.
+
+Events: `agents.account_usage` when a triggered background refresh settles.
+
 ### GET /v1/local-agents/{agent}/account-usage
 
-Auth: any key
-Effect: Returns the same account object as the conversation usage route, before a conversation exists. `codex` may wait on the shared read (20 seconds, at most once a minute; a failed read keeps the last account). `grok` does not start Grok; it answers from the last detection. `claude` shares the conversation route's cache and waits only for the first read.
+Auth: any key (admin for an agent that does not allow non-administrators)
+Effect: Returns the same account object as the conversation usage route, before a conversation exists. `codex` and `claude` persist their last successful snapshot across restarts, wait only when no snapshot exists yet (up to 20 seconds for Codex, 30 seconds for Claude), and serve stale-while-revalidate immediately afterwards while refreshing in the background (publishing `agents.account_usage` when done). `grok` does not start Grok; it answers from the last detection.
 
-Path: `agent` is `codex`, `grok` or `claude`.
+Path: `agent` is an agent that supports `account_quota` (`codex`, `grok`, or `claude`).
 
 Request: no body.
 
@@ -1802,11 +1880,59 @@ null
 
 Errors:
 
+- `403` non-administrator key when the agent does not allow non-administrators
 - `404` unknown external agent
 
-`pi`, `claude` and any other name use this same `404`.
+`pi`, `cursor`, `dsh` and any other name without `account_quota` use this same `404`.
 
-Events: none.
+Events: `agents.account_usage` when a background refresh settles.
+
+### POST /v1/local-agents/{agent}/account-usage/refresh
+
+Auth: any key (admin for an agent that does not allow non-administrators)
+Effect: Forces a fresh account-quota probe for one enabled agent, bypassing the 60-second cache TTL (concurrent refreshes share one probe), persists any updated snapshot, and returns the updated entry. If the probe fails, any previously cached `account` is preserved and `error` describes the failure.
+
+Path: `agent` is an agent that supports `account_quota` (`codex`, `grok`, or `claude`).
+
+Request: no body.
+
+Response: `200`, one entry matching the item shape of `GET /v1/local-agents/account-usage`.
+
+```json
+{
+  "id": "codex",
+  "label": "Codex",
+  "enabled": true,
+  "installed": true,
+  "signed_in": true,
+  "checking": false,
+  "capabilities": {
+    "steering": true,
+    "terminal": true,
+    "session_usage": true,
+    "account_quota": true,
+    "unattended": false
+  },
+  "account": {
+    "kind": "chatgpt",
+    "plan": "pro",
+    "windows": [
+      {"id": "5h", "used_percent": 42, "resets_at": "2026-10-14T18:00:00Z", "duration_mins": 300}
+    ],
+    "credits": {"balance": 62500, "has_credits": true, "unlimited": false},
+    "updated_at": "2026-10-14T12:00:00Z"
+  }
+}
+```
+
+Errors:
+
+- `400` agent is disabled in settings
+- `403` non-administrator key when the agent does not allow non-administrators
+- `404` unknown external agent
+- `500` saved settings cannot be read
+
+Events: `agents.account_usage` when the refresh settles.
 
 ### GET /v1/local-agents/{agent}/terminal-sessions
 
@@ -4689,13 +4815,13 @@ File search and reference listing walk the working directory and then each addit
 Auth: any key
 Effect: Lists one directory on the Core host. Nothing is created, except that an existing project's library directory is created when `path` is that library and it is missing.
 
-Query: `path` (absolute path on the Core host; omitted or empty lists the home directory, or `400` when that directory cannot be named). `files` (`1` includes files). `hidden` (`1` includes names that start with `.`; only affects `items`). `limit` (present switches to one page; an integer, values below 1 become 1, values above 2000 become 2000; a non-numeric value becomes 1). `offset` (page start, used only with `limit`; omitted or non-numeric is 0; a negative value selects from the start). `ignore` (`1`, and only with `limit` on an absolute path, drops `.git` and names excluded by ignore files).
+Query: `path` (absolute path on the Core host; omitted or empty lists the home directory, or `400` when that directory cannot be named; on Windows a bare drive letter such as `D:` is normalized to `D:\`). `files` (`1` includes files in `items`). `dirs_only` (`1` populates `items` with directories only; takes precedence over `files`). `hidden` (`1` includes hidden names — names starting with `.`, and on Windows entries with the Hidden or System file attribute — only affects `items`). `limit` (present switches to one page; an integer, values below 1 become 1, values above 2000 become 2000; a non-numeric value becomes 1). `offset` (page start, used only with `limit`; omitted or non-numeric is 0; a negative value selects from the start). `ignore` (`1`, and only with `limit` on an absolute path, drops `.git` and names excluded by ignore files).
 
 Request: no body.
 
 Response: `200`
 
-Without `limit`, directory paths only. `entries` lists subdirectories, including names that start with `.`, up to the first 2000 names the filesystem returns. `truncated` is true when the directory has more than 2000 names.
+Without `limit`, directory paths only. `entries` lists subdirectories, including hidden names, up to the first 2000 names the filesystem returns. `truncated` is true when the directory has more than 2000 names. `os` is the Core host operating system (`darwin`, `linux`, `windows`, etc.), `home` is the Core host user home directory when available, and `roots` lists quick-access starting points for this host (`kind` is `home`, `drive` for ready Windows logical drives, `volume` for mounted volumes/mount directories, or `root` for `/`).
 
 ```json
 {
@@ -4703,11 +4829,17 @@ Without `limit`, directory paths only. `entries` lists subdirectories, including
   "parent": "/home/example",
   "entries": ["/home/example/project/src"],
   "truncated": false,
-  "host": "core"
+  "host": "core",
+  "os": "linux",
+  "home": "/home/example",
+  "roots": [
+    { "name": "Home", "path": "/home/example", "kind": "home" },
+    { "name": "/", "path": "/", "kind": "root" }
+  ]
 }
 ```
 
-With `files=1`, `items` is added: directories first, then regular files, each sorted by name. A symlink is followed. Names that start with `.` are omitted unless `hidden=1`. Anything that is not a file or directory is omitted. One element of `items`:
+With `files=1` or `dirs_only=1`, `items` is added (always an array, `[]` when empty): directories first, then regular files (when `files=1` without `dirs_only=1`), each sorted case-insensitively by name. A symlink is followed. Hidden entries (names starting with `.`, and on Windows entries carrying the Hidden or System attribute) are omitted unless `hidden=1`, in which case those entries carry `"hidden": true`. Anything that is not a file or directory is omitted. One element of `items`:
 
 ```json
 {
@@ -4719,9 +4851,9 @@ With `files=1`, `items` is added: directories first, then regular files, each so
 }
 ```
 
-`kind` is `dir` or `file`. `size` is bytes. `mtime` is Unix seconds. `host` is the Core machine's host name, or `""` when it cannot be read. `parent` is the parent directory. `path` and every path in `entries` and `items` are absolute on the Core host.
+`kind` is `dir` or `file`. `size` is bytes. `mtime` is Unix seconds. `hidden` is present and `true` when the entry is hidden and was included via `hidden=1`. `host` is the Core machine's host name, or `""` when it cannot be read. `parent` is the parent directory. `path` and every path in `entries`, `roots`, and `items` are absolute on the Core host.
 
-With `limit`, the same object also has `total` and `offset`. `total` counts names after the hidden and ignore filters, before the page. `offset` echoes the requested offset. The page is directories first, then files, sorted by lower-case name and then by the original name. Only that page is stat'ed: `entries` holds the directory paths on the page, and `items` holds both kinds. A name that cannot be stat'ed is counted in `total` and left out of the page. `truncated` is true when the directory has more than 20000 names, before filtering. Symlinks are followed; a symlink that is not a file or directory is left out. `ignore=1` drops `.git` and names excluded by `.gitignore`, `.ignore`, `.rgignore`, and `.git/info/exclude`, collected from the nearest git root down to this directory.
+With `limit`, the same object also has `total` and `offset` (`roots` is omitted). `total` counts names after the hidden and ignore filters, before the page. `offset` echoes the requested offset. The page is directories first, then files, sorted by lower-case name and then by the original name. Only that page is stat'ed: `entries` holds the directory paths on the page, and `items` holds both kinds (with `"hidden": true` on hidden entries when `hidden=1`). A name that cannot be stat'ed is counted in `total` and left out of the page. `truncated` is true when the directory has more than 20000 names, before filtering. Symlinks are followed; a symlink that is not a file or directory is left out. `ignore=1` drops `.git` and names excluded by `.gitignore`, `.ignore`, `.rgignore`, and `.git/info/exclude`, collected from the nearest git root down to this directory.
 
 Errors:
 
@@ -6031,6 +6163,79 @@ Errors:
 - `409` `配置已在其他窗口更新，请重新加载后再修改` (the document changed since `revision` was read)
 
 Events: `chat_defaults.changed` when the Settings default model changed; otherwise none.
+
+### GET /v1/providers/quotas
+
+Auth: admin
+Effect: Returns the latest quota and balance view for every enabled configured provider that either supports an official balance endpoint (`https://api.deepseek.com/user/balance` or `https://openrouter.ai/api/v1/key`, validated strictly against the official HTTPS host with redirects disabled) or has passively captured HTTP rate-limit headers (`x-ratelimit-*`, `anthropic-ratelimit-*`, `Retry-After`) from Core's own model requests. Balance probes are cached for 5 minutes and never block this response: when a balance-capable provider is cold or stale, Core starts a shared background refresh, returns `checking: true`, and publishes `providers.quota` when it settles. API keys are never returned or included in errors.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "providers": [
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "protocol": "openai",
+      "supports_balance": true,
+      "balance_source": "deepseek",
+      "checking": false,
+      "balance": {
+        "source": "deepseek",
+        "available": true,
+        "balances": [
+          { "currency": "CNY", "total": 100, "granted": 0, "topped_up": 100 }
+        ],
+        "updated_at": "2026-11-29T12:00:00Z"
+      },
+      "rate_limits": {
+        "model": "deepseek-chat",
+        "status": 200,
+        "buckets": [
+          { "kind": "requests", "limit": 500, "remaining": 498, "resets_at": "2026-11-29T12:01:00Z" },
+          { "kind": "tokens", "limit": 1000000, "remaining": 985000, "resets_at": "2026-11-29T12:01:00Z" }
+        ],
+        "observed_at": "2026-11-29T12:00:00Z"
+      }
+    }
+  ]
+}
+```
+
+- `providers` is `[]` when no enabled provider has an official balance source or captured rate-limit headers.
+- `supports_balance`: `true` when the provider points to a supported official HTTPS host and has an API key configured. `balance_source` (`deepseek` or `openrouter`) is omitted when `false`.
+- `checking`: `true` while a balance probe is in flight.
+- `balance`: normalized balance object or `null`. For DeepSeek: `source` (`deepseek`), `available`, `balances[]` (`currency`, `total`, optional `granted`, optional `topped_up`), `updated_at`. For OpenRouter: `source` (`openrouter`), `currency` (`USD`), optional `limit`, `remaining`, `limit_reset`, `usage`, `usage_daily`, `usage_weekly`, `usage_monthly`, `is_free_tier`, `updated_at`.
+- `rate_limits`: latest passively observed HTTP rate-limit headers or `null`. `buckets[]` entries carry `kind` (`requests`, `tokens`, `input_tokens`, or `output_tokens`) and optional `limit`, `remaining`, `resets_at`. `retry_after_at` is present when the response included `Retry-After`.
+- `error`: redacted error from the most recent failed balance probe, omitted when empty. Any previous successful `balance` stays populated alongside `error`.
+
+Errors:
+
+- `500` provider settings cannot be read
+
+Events: `providers.quota` when a background balance refresh settles or new rate-limit headers are captured.
+
+### POST /v1/providers/{id}/quota/refresh
+
+Auth: admin
+Effect: Forces a fresh official balance probe for one enabled provider, bypassing the 5-minute cache TTL (concurrent refreshes share one probe), and returns the updated provider quota entry. If the probe fails, any previously cached `balance` is preserved and `error` describes the redacted failure.
+
+Path: `id` is the provider's configured id.
+
+Request: no body.
+
+Response: `200`, one entry matching the item shape of `GET /v1/providers/quotas`.
+
+Errors:
+
+- `400` provider is disabled, has no API key configured, or does not point to a supported official balance host
+- `404` provider not found
+- `500` provider settings cannot be read
+
+Events: `providers.quota` when the refresh settles.
 
 ### PUT /v1/recap-settings
 
@@ -13252,7 +13457,7 @@ Sent once when the stream opens, before any other frame.
   "version": "1.4.0",
   "instance_id": "0123456789abcdef0123456789abcdef",
   "storage_space": { "data": "ok", "home": "low" },
-  "publishes": ["session.task", "bot.changed", "session.agent_usage", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed"]
+  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed"]
 }
 ```
 
@@ -13516,7 +13721,7 @@ Refetch: `GET /v1/projects/{project}/list`.
 
 ### session.agent_usage
 
-Usage stored for an external agent on this conversation changed: new token totals, a finished agent turn, a rate-limit update during the run, or a background read of the Claude account the conversation asked for. Optional: listed in `ready.publishes`.
+Usage stored for an external agent on this conversation changed: new token totals, a finished agent turn, a rate-limit update during the run, or a background read of the account the conversation asked for. Optional: listed in `ready.publishes`.
 
 ```json
 {
@@ -13526,6 +13731,36 @@ Usage stored for an external agent on this conversation changed: new token total
 ```
 
 Refetch: `GET /v1/sessions/{id}/agent-usage`.
+
+### agents.account_usage
+
+An external agent's cached account quota changed or a background account-quota refresh settled (after a stale-while-revalidate refresh, a manual refresh, or a live Codex rate-limit delta). Optional: listed in `ready.publishes`.
+
+```json
+{
+  "type": "agents.account_usage",
+  "agent": "codex"
+}
+```
+
+No `session_id`. `agent` is the external agent id (`codex`, `claude`, etc.).
+
+Refetch: `GET /v1/local-agents/account-usage` (or `GET /v1/local-agents/{agent}/account-usage` / `GET /v1/sessions/{id}/agent-usage`).
+
+### providers.quota
+
+A configured provider's cached official balance settled or new HTTP rate-limit headers were captured from a model response. Optional: listed in `ready.publishes`.
+
+```json
+{
+  "type": "providers.quota",
+  "provider_id": "deepseek"
+}
+```
+
+No `session_id`. `provider_id` is the configured provider id.
+
+Refetch: an administrator reads `GET /v1/providers/quotas`.
 
 ### plugins.changed
 
@@ -14269,6 +14504,15 @@ Each entry:
 
     - What changed (endpoint, field or event).
       Migration: what a client must do.
+
+## api_version 8 (Gyres 0.135.0)
+
+- `GET /v1/local-agents/{agent}/account-usage` now answers `403` to a
+  non-administrator key when that agent's `allow_members` is false (the
+  default). It used to answer any key.
+  Migration: with an ordinary access key, treat `403` as "no account data
+  for this agent" and hide its quota, or ask an administrator to turn on
+  `allow_members` for the agent.
 
 ## api_version 7 (Gyres 0.132.0)
 
