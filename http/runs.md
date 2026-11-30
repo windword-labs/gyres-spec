@@ -781,7 +781,7 @@ Events: `session.task`. When this conversation is a child, the parent emits `ses
 ### POST /v1/sessions/{id}/messages
 
 Auth: any key (administrator key when the conversation uses Codex, Grok, pi or Claude and that agent does not allow non-administrators)
-Effect: Queues one message for the turn that is running. It does not start a turn. The same `id` with the same content is accepted again, including after the message was delivered or the turn ended, and does not create a second message. The mode is the Core running-input mode at this moment (`steer` or `queue`), except a Grok turn always queues.
+Effect: Submits one message for the turn that is running. It does not start a turn. The same `id` with the same content is accepted again, including after the message was delivered or the turn ended, and does not create a second message. Core applies the current running-input mode (`steer`, `queue`, or `interrupt`): executors without steering (Grok, dsh, Cursor) fall back from `steer` to `queue`; `interrupt` interrupts the active step or external-agent turn and delivers the message next without ending the run (demoting to `queue` while context compaction is running, undelivered subagents are active, or the head pending message is held for editing).
 
 Path: `id` conversation handle.
 
@@ -807,11 +807,12 @@ Response: `200`
 {
   "session_id": "2026-10-14T12-04-05_018f3a2b-7c4d-7e5f-a6b7-8c9d0e1f2a3b",
   "queued": true,
-  "id": "queued_0123456789abcdef0123456789abcdef"
+  "id": "queued_0123456789abcdef0123456789abcdef",
+  "mode": "steer"
 }
 ```
 
-`queued` is true when the message is waiting and when this `id` was already accepted. `id` is the id to use on the pending-message routes. Read `GET …/pending-messages` for `mode`.
+`queued` is true when the message is accepted and when this `id` was already accepted. `id` is the id to use on the pending-message routes. `mode` is the effective mode Core applied (`steer`, `queue`, or `interrupt`, reflecting any fallback or demotion). Read `GET …/pending-messages` for the waiting list (`messages[].mode` stays `steer` or `queue`).
 
 Errors:
 

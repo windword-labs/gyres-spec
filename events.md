@@ -62,7 +62,7 @@ Sent once when the stream opens, before any other frame.
   "version": "1.4.0",
   "instance_id": "0123456789abcdef0123456789abcdef",
   "storage_space": { "data": "ok", "home": "low" },
-  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed"]
+  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed", "skills.changed"]
 }
 ```
 
@@ -379,6 +379,18 @@ No `session_id`.
 
 Refetch: `GET /v1/plugins`.
 
+### skills.changed
+
+A skill was enabled, disabled, installed, or uninstalled. Optional: listed in `ready.publishes`.
+
+```json
+{ "type": "skills.changed" }
+```
+
+No `session_id`.
+
+Refetch: `GET /v1/skills`.
+
 ### tls.changed
 
 Core's HTTPS state or settings changed: anything `GET /v1/tls` reports except the handshake-error count. Optional: listed in `ready.publishes`.
@@ -423,7 +435,7 @@ Every stored frame's `data` is one JSON object with a `type`. The opening frame 
 - `usage` is `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, and optional `cache_usage_reported`.
 - `turn` is omitted when the row is not on a journal turn. `status` is `running` until the turn finishes, then `completed`, `failed`, `cancelled`, or `interrupted`. `finished_at` is omitted while running.
 - `shared` is `true` on rows a side lane shares with the main conversation. Omitted otherwise.
-- `metadata`, when present, may include `skill` (`name`), `authorId`, `authorParticipantId`, `targetParticipantIds`, `dispatchId`, `backgroundTrigger` (`kind`, `triggerId`, optional `label`), `internalMessage`, `contextEpoch`, `contextUpdateKey`, `importedFrom` (`terminal` when the row was copied from a terminal session), `source` (`bot` when the Bot sent the message), and `targetSessionId` (the conversation a Bot notice is about). `internalMessage` is `subAgentCompletion`, `turnAborted`, `dateStampReminder`, `goalContinuation`, `contextUpdate`, `coreMessage`, or `botTaskResult`.
+- `metadata`, when present, may include `skill` (`name`), `authorId`, `authorParticipantId`, `targetParticipantIds`, `dispatchId`, `backgroundTrigger` (`kind`, `triggerId`, optional `label`), `internalMessage`, `contextEpoch`, `contextUpdateKey`, `importedFrom` (`terminal` when the row was copied from a terminal session), `source` (`bot`, `schedule`, `peer`, or `plugin:<name>`), `targetSessionId` (the conversation a Bot notice is about), and `report` (`kind`, optional `step`, `title`, and `needs_decision` for Core-written system reports and peer questions). `internalMessage` is `subAgentCompletion`, `turnAborted`, `dateStampReminder`, `goalContinuation`, `contextUpdate`, `coreMessage`, or `botTaskResult`.
 
 `stop_reason` on an assistant message is `end_turn`, `tool_use`, `max_tokens`, `error`, or `aborted`. `failure`, when an error string is present, is `{ "code", "message", "http_status", "details" }`. `http_status` and `details` are omitted when empty. `code` is a safe classification such as `request_failed`, `rate_limited`, `timeout`, or `connection_failed`.
 

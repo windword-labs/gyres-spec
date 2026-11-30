@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v0.135.0. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v0.136.0. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -579,7 +579,7 @@ Apply frames in order. Ignore a `type` you do not know.
 
 ## 3. When a turn is already running
 
-`409` with the message `turn already running` (for an external agent, `turn already running or awaiting recovery`) means a turn is live. Do not start another. Queue a follow-up. The body has no mode field. Core stores it as `steer` or `queue` from the current running-input setting. A missing setting is `steer`. A Grok turn always stores `queue`. `steer` can enter at the next step. `queue` waits until the current work takes a follow-up.
+`409` with the message `turn already running` (for an external agent, `turn already running or awaiting recovery`) means a turn is live. Do not start another. Submit a follow-up. The body has no mode field. Core applies the current running-input setting (`steer`, `queue`, or `interrupt`; a missing setting is `steer`). Executors without steering (Grok, dsh, Cursor) fall back from `steer` to `queue`. `steer` can enter at the next step. `queue` waits until the current work takes a follow-up. `interrupt` interrupts the active step (or external-agent turn) and delivers the message next without ending the run, demoting to `queue` while compacting, waiting on undelivered subagents, or holding a head message for editing.
 
 ```bash
 curl -sS -X POST \
@@ -595,18 +595,19 @@ curl -sS -X POST \
 {
   "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
   "queued": true,
-  "id": "queued_0123456789abcdef0123456789abcdef"
+  "id": "queued_0123456789abcdef0123456789abcdef",
+  "mode": "steer"
 }
 ```
 
-`id` is optional, at most 128 characters. Send the same id on a retry; the same content is accepted again and does not create a second message. A different body with that id is `409` `message id already used`. `queued` is true both when the message is waiting and when this id was already accepted. Read the mode that was stored:
+`id` is optional, at most 128 characters. Send the same id on a retry; the same content is accepted again and does not create a second message. A different body with that id is `409` `message id already used`. `queued` is true both when the message is waiting and when this id was already accepted. `mode` is the effective mode Core applied (`steer`, `queue`, or `interrupt`). Read the pending list:
 
 ```bash
 curl -sS -H "Authorization: Bearer $GYRES_KEY" \
   http://127.0.0.1:15100/v1/sessions/2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789/pending-messages
 ```
 
-`messages[].mode` is `steer` or `queue`. The same route is how you show the waiting list. `GET /v1/running-input-settings` returns the setting (`{"mode":"steer"}` or `{"mode":"queue"}`); `PUT` the same path with that body changes it for later follow-ups.
+`messages[].mode` is `steer` or `queue`. The same route is how you show the waiting list. `GET /v1/running-input-settings` returns the setting (`{"mode":"steer"}`, `{"mode":"queue"}`, or `{"mode":"interrupt"}`); `PUT` the same path with that body changes it for later follow-ups.
 
 A different `409` means nothing is live, so `POST …/messages` will also fail (`no active turn ready for input`). The body is not the usual error envelope:
 
@@ -1775,10 +1776,10 @@ Response: `200`
 {"agent": null, "account": null, "session": null}
 ```
 
-- `agent` is `codex`, `grok` or `claude`, or `null` when this conversation is not one of those.
-- `session` is `null` until the agent has reported usage. Totals are cumulative as the agent reports them. For a session attached from a terminal they include turns from before the attach. `turns` counts turns finished here for Codex and Claude, and every turn of the session for Grok, because Grok numbers them itself.
+- `agent` is `codex`, `grok`, `claude`, `pi` or `dsh`, or `null` when this conversation is not one of those.
+- `session` is `null` until the agent has reported usage. Totals are cumulative as the agent reports them. For a session attached from a terminal they include turns from before the attach. `turns` counts turns finished here for Codex, Claude and pi, and every turn of the session for Grok, because Grok numbers them itself.
 - `last_turn` is `null` until a turn has been counted. Its `total_tokens` is that turn's own total. Its `cost_usd` is `null` when that turn's estimate is unknown (the previous estimate was missed, or a thread or session attached from a terminal had usage but no earlier estimate).
-- `context` is `null` when no window is known. For Codex, `used_tokens` is the last request's total and `window_tokens` is the model window. For Grok, `used_tokens` is the last turn's input divided by the number of model calls in that turn (exact for one call, lower than the final call when there were several), and `window_tokens` is the context size of the model selected for the conversation, or the session's own figure. Grok's `context` is also `null` when that last turn made no model call. For Claude, `used_tokens` is the last request's input including cache reads and writes, and `window_tokens` is the context window Claude reports for the turn's model.
+- `context` is `null` when no window is known. For Codex, `used_tokens` is the last request's total and `window_tokens` is the model window. For Grok, `used_tokens` is the last turn's input divided by the number of model calls in that turn (exact for one call, lower than the final call when there were several), and `window_tokens` is the context size of the model selected for the conversation, or the session's own figure. Grok's `context` is also `null` when that last turn made no model call. For Claude, `used_tokens` is the last request's input including cache reads and writes, and `window_tokens` is the context window Claude reports for the turn's model. For pi, `used_tokens` is the last assistant message's total input (including cache reads and writes) and `window_tokens` is the model's `contextWindow` from `get_available_models`. For dsh, `used_tokens` and `window_tokens` come from ACP `usage_update` notifications.
 - `account` is the account object described above. It is `null` for Codex until a read has succeeded. For Grok it is always present: `kind` is `subscription`, `windows` is `[]`, `unavailable_reason` is `not_supported`, and `plan` is the tier from the last Grok detection, omitted when empty. Grok sends no `credits` or `updated_at`.
 - A Codex account with `kind` `api_key` has `unavailable_reason` `api_key` and `windows` `[]`. `kind` `unknown` uses `not_signed_in` when nobody is signed in, or `not_supported` for any other account type.
 - Claude's account is `null` until a read has succeeded (also while Claude is disabled). A subscription sign-in has `kind` `subscription` and `plan` (such as `max`); its `windows` are the plan limits, or `[]` with `unavailable_reason` `not_supported` when Claude reported none. An API key is `kind` `api_key` with `unavailable_reason` `api_key`. Signed out is `kind` `unknown` with `not_signed_in`; another sign-in (a cloud provider) is `unknown` with `not_supported`. `credits` is present only when Claude's extra usage is enabled: `has_credits` is true, `balance` is what is left of the monthly limit, or `null` when unknown, and `unlimited` is true when there is no monthly limit.
@@ -2557,12 +2558,12 @@ Display fields. A value resolves, first one set wins, from the kind override, th
 | `cleanup_progress` | bool | | false | none |
 | `tool_preview_length` | int | 0 through 100000 | 0 | Feishu and Discord 40 |
 | `tool_progress_command` | bool | global only | false | none |
-| `busy_input_mode` | string | `interrupt`, `steer`, `queue` | `interrupt` | none |
+| `busy_input_mode` | string | `steer`, `queue`, `interrupt` | `steer` | none |
 | `followup_grace_seconds` | number | 0 through 60 | 3 | none |
 
-`tool_progress` is how much tool activity a channel shows: `off` none, `new` when the tool changes, `all` every call, `verbose` every call with its arguments, `log` nothing in the chat. `accumulate` edits one progress message; `separate` sends one message per line. `tool_progress_command` lets the owner send `/verbose` in the channel, which moves that kind's `tool_progress` one step along `off`, `new`, `all`, `verbose`, `log`, then back to `off`, and saves the step as the kind's override. `busy_input_mode` is what a direct message does while that kind's chat is busy: `interrupt` stops the running turn (it waits instead when that chat has subagents or is compacting), `steer` adds the message to the running turn or waits if that is refused, `queue` waits. `followup_grace_seconds` is how long after a turn starts a new message waits instead of interrupting; `0` turns that off.
+`tool_progress` is how much tool activity a channel shows: `off` none, `new` when the tool changes, `all` every call, `verbose` every call with its arguments, `log` nothing in the chat. `accumulate` edits one progress message; `separate` sends one message per line. `tool_progress_command` lets the owner send `/verbose` in the channel, which moves that kind's `tool_progress` one step along `off`, `new`, `all`, `verbose`, `log`, then back to `off`, and saves the step as the kind's override. `busy_input_mode` is what a direct message does while that kind's chat is busy: `steer` adds the message to the running turn or waits if that is refused, `queue` waits, `interrupt` stops the running turn (it waits instead when that chat has subagents or is compacting). `followup_grace_seconds` is how long after a turn starts a new message waits instead of interrupting; `0` turns that off.
 
-`display.builtin` is the global built-in column: `tool_progress` `all`, `tool_progress_grouping` `accumulate`, `show_reasoning` false, `reasoning_style` `code`, `interim_assistant_messages` true, `long_running_notifications` true, `cleanup_progress` false, `tool_preview_length` 0, `tool_progress_command` false, `busy_input_mode` `interrupt`, `followup_grace_seconds` 3.
+`display.builtin` is the global built-in column: `tool_progress` `all`, `tool_progress_grouping` `accumulate`, `show_reasoning` false, `reasoning_style` `code`, `interim_assistant_messages` true, `long_running_notifications` true, `cleanup_progress` false, `tool_preview_length` 0, `tool_progress_command` false, `busy_input_mode` `steer`, `followup_grace_seconds` 3.
 
 A `PUT` of `display` replaces the whole stored object. A field left out is cleared, not kept. `{"display":{}}` clears it. Unknown fields are rejected.
 
@@ -3340,7 +3341,7 @@ Response: `200`
       "cleanup_progress": false,
       "tool_preview_length": 0,
       "tool_progress_command": false,
-      "busy_input_mode": "interrupt",
+      "busy_input_mode": "steer",
       "followup_grace_seconds": 3
     }
   },
@@ -3362,7 +3363,7 @@ Response: `200`
           "cleanup_progress": false,
           "tool_preview_length": 40,
           "tool_progress_command": false,
-          "busy_input_mode": "interrupt",
+          "busy_input_mode": "steer",
           "followup_grace_seconds": 3
         },
         "effective": {
@@ -3375,7 +3376,7 @@ Response: `200`
           "cleanup_progress": false,
           "tool_preview_length": 40,
           "tool_progress_command": false,
-          "busy_input_mode": "interrupt",
+          "busy_input_mode": "steer",
           "followup_grace_seconds": 3
         }
       }
@@ -3397,7 +3398,7 @@ Response: `200`
           "cleanup_progress": false,
           "tool_preview_length": 40,
           "tool_progress_command": false,
-          "busy_input_mode": "interrupt",
+          "busy_input_mode": "steer",
           "followup_grace_seconds": 3
         },
         "effective": {
@@ -3410,7 +3411,7 @@ Response: `200`
           "cleanup_progress": false,
           "tool_preview_length": 40,
           "tool_progress_command": false,
-          "busy_input_mode": "interrupt",
+          "busy_input_mode": "steer",
           "followup_grace_seconds": 3
         }
       }
@@ -3834,6 +3835,7 @@ Response: `200`
           "name": "hello-gyres.look",
           "model_name": "hello-gyres__look",
           "description": "Look up a word",
+          "summary": { "en": "Look up a word", "zh": "查询一个词" },
           "side_effect": "read",
           "replay": "",
           "deferred": false,
@@ -3898,7 +3900,7 @@ Response: `200`
 - `commands` are the plugin's slash commands (empty when none): `name`, `description`, optional `descriptions` (by language tag, such as `zh` or `zh-Hant`), `argument_hint`, `argument_hints` and `subcommands` (`name`, `description`, `descriptions`, `takes_argument`). A command is sent as an ordinary message, `/<name> <text>`, in a conversation where the plugin runs; list them in your `/` menu for Gyres conversations (not external agents).
 - `handlers` are the plugin's hooks. `id` is `name/` plus the id from the plugin. A command argument that was written `./...` is an absolute path. `mode` is `command` (one process per event) or `process` (one long-lived process). `timeout_ms` and `on_error` (`continue` or `stop`) are filled in when omitted in the file. `env` is present only when the handler has environment keys, and every value is `""`. `tool`, `slash`, `project`, `source`, `purpose` and `executor` appear only when set. Setting values are not included.
 - `skills` is empty when the plugin has no skills directory. Each `path` is that skill's file.
-- `tools` is what the plugin declares. `name` is `plugin.tool` (the name people see). `model_name` is `plugin__tool` (the name a model calls). The path of `POST /v1/plugins/{name}/tools/{tool}` uses the short tool name, `look` in the example, not `name` or `model_name`. `side_effect` is `read` or `write` (`write` when omitted). `replay` is `safe`, `never`, `interrupt`, or `""`. `handler` is the namespaced handler id. `settings_page` is present and `true` for a tool that serves the plugin's settings page only: Core never offers it to a model, and only an administrator key may call it. The argument schema is not included.
+- `tools` is what the plugin declares. `name` is `plugin.tool` (the name people see). `model_name` is `plugin__tool` (the name a model calls). The path of `POST /v1/plugins/{name}/tools/{tool}` uses the short tool name, `look` in the example, not `name` or `model_name`. `summary`, present only when declared, maps language tags (`en`, `zh`, `zh-hant`, …) to short one-line owner-facing summaries (at most 120 characters each; never sent to a model); pick the active language, falling back to `en`, then `description`. `side_effect` is `read` or `write` (`write` when omitted). `replay` is `safe`, `never`, `interrupt`, or `""`. `handler` is the namespaced handler id. `settings_page` is present and `true` for a tool that serves the plugin's settings page only: Core never offers it to a model, and only an administrator key may call it. The argument schema is not included.
 - `mcp` is the servers the plugin declares. `transport` is `stdio` or `http`. `env` and `headers` are sorted names only (`null` when there are none); values are never included. `args` is an array, or `null` when omitted.
 - `settings` is the declared list, which may be empty. `type` is `string`, `number`, `boolean` or `enum`. `secret`, `label`, `description` and `required` are always present; `labels` and `descriptions` (per-language versions, by language tag) only when declared. `default` and `options` are present only when declared (`options` is for `enum`). A secret has `set` (boolean) and never `value`. A non-secret has `value` only when a value is currently in force.
 - `web` is `null` when the plugin has no pages. Otherwise it has the keys that are declared: `panel` and `widget` are paths such as `ui/panel.html`, and `page` is `{ "file", "title", "icon", "titles"?, "badge"?, "show_at_zero"? }`. `icon` is `alert`, `inbox`, `list`, `chart`, `bell`, `book`, `flag` or `puzzle`. `titles` maps a language tag such as `zh` to a title. `badge` names one of the plugin's own read tools. `settings` is `{ "file", "title", "titles"? }`: a page shown as a tab of the plugin's detail in Settings → Plugins. `send` is present and `true` when the panel may send a message into its conversation (`POST /v1/plugins/{name}/send`).
@@ -4258,7 +4260,7 @@ Events: `approvals.changed` when a write tool is recorded as approved and was no
 ### POST /v1/plugins/{name}/send
 
 Auth: any key
-Effect: Writes a message from the plugin's panel into the conversation the panel is attached to. The message is a user message whose record has `metadata.source` `plugin:<name>`. Into a running turn it steers or queues per the running-input setting; otherwise it starts a run. No approval card.
+Effect: Writes a message from the plugin's panel into the conversation the panel is attached to. The message is a user message whose record has `metadata.source` `plugin:<name>`. Into a running turn it follows the running-input setting (`steer`, `queue`, or `interrupt`); otherwise it starts a run. No approval card.
 
 Path: `name` plugin name.
 
@@ -5672,7 +5674,7 @@ Events: none.
 ### GET /v1/provider-settings
 
 Auth: admin
-Effect: Returns the provider list, which provider is selected, and the revision a later save must send back. API keys are never returned: `has_key` says whether one is stored. Send the whole document back on `PUT /v1/provider-settings`; fields left out are deleted, except a stored key, which stays unless the save replaces or clears it.
+Effect: Returns the provider list, which provider is selected, and the revision a later save must send back. API keys are never returned on this route: `has_key` says whether one is stored, and an administrator can reveal a stored key on demand through `POST /v1/provider-settings/{id}/reveal-key`. Send the whole document back on `PUT /v1/provider-settings`; fields left out are deleted, except a stored key, which stays unless the save replaces or clears it.
 
 Request: no body.
 
@@ -5762,7 +5764,7 @@ Events: none.
 ### GET /v1/running-input-settings
 
 Auth: any key
-Effect: Returns what a follow-up message does while a turn is running. `steer` folds it into the running turn. `queue` holds it until that turn finishes. A missing setting means `steer`.
+Effect: Returns what a follow-up message does while a turn is running. `steer` folds it into the running turn. `queue` holds it until that turn finishes. `interrupt` interrupts the active step (or external-agent turn) and delivers the new message next without ending the run. A missing setting means `steer`.
 
 Request: no body.
 
@@ -5772,11 +5774,11 @@ Response: `200`
 { "mode": "steer" }
 ```
 
-- `mode` is `steer` or `queue`.
+- `mode` is `steer`, `queue`, or `interrupt`.
 
 Errors:
 
-- `500` the stored mode is neither `steer` nor `queue`, or the setting could not be read
+- `500` the stored mode is not one of `steer`, `queue`, or `interrupt`, or the setting could not be read
 
 Events: none.
 
@@ -6164,6 +6166,30 @@ Errors:
 
 Events: `chat_defaults.changed` when the Settings default model changed; otherwise none.
 
+### POST /v1/provider-settings/{id}/reveal-key
+
+Auth: admin
+Effect: Returns the stored API key for provider `{id}` on demand, with `Cache-Control: no-store`. Records an audit log entry (timestamp, provider id and caller identity, never the key value).
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "api_key": "sk-example"
+}
+```
+
+Errors:
+
+- `401` missing or invalid access key
+- `403` administrator key required
+- `404` provider not found or no stored API key
+- `500` could not read provider settings
+
+Events: none.
+
 ### GET /v1/providers/quotas
 
 Auth: admin
@@ -6295,7 +6321,7 @@ Events: none.
 ### PUT /v1/running-input-settings
 
 Auth: any key
-Effect: Sets what a follow-up message does while a turn is running. `steer` folds it into the running turn. `queue` holds it until that turn finishes. An ordinary key may change it. A later `GET` returns this value.
+Effect: Sets what a follow-up message does while a turn is running. `steer` folds it into the running turn. `queue` holds it until that turn finishes. `interrupt` interrupts the active step (or external-agent turn) and delivers the new message next without ending the run. An ordinary key may change it. A later `GET` returns this value.
 
 Request:
 
@@ -6303,7 +6329,7 @@ Request:
 { "mode": "queue" }
 ```
 
-- `mode` must be `steer` or `queue`. Unknown fields are ignored. The body is at most 4096 bytes.
+- `mode` must be `steer`, `queue`, or `interrupt`. Unknown fields are ignored. The body is at most 4096 bytes.
 
 Response: `200`
 
@@ -6313,7 +6339,7 @@ Response: `200`
 
 Errors:
 
-- `400` mode must be steer or queue
+- `400` mode must be steer, queue, or interrupt
 - `500` Core has no home directory, or the setting could not be saved
 
 Events: none.
@@ -7758,7 +7784,8 @@ Query: `session_id`, `project_id`, `cwd`, `manage_scope`, `q`. When more than on
 - With none of those three, the list is the global skills, plus plugin and built-in skills, and skills that require a library are left out. `manage_scope=all` together with none of those three is the management list: a fresh reading of every available project's primary directory, plus global, plugin, and built-in skills, including skills that require a library and skills a same-named skill of higher precedence (project, then global, then plugin, then built-in) hides from a conversation's catalog. A project whose primary directory is unavailable is skipped.
 - `manage_scope` (string) filters the list when it is set. `all` keeps every source. `global` keeps `source` `global`. `builtin` keeps `source` `builtin`. `project` keeps a source that is not `global`, not `builtin`, and does not start with `plugin:`. Any other value leaves `skills` empty. `warnings` is unchanged.
 - `q` (string) is a case-insensitive substring of `name` or `description`. It applies only when `manage_scope` is set. An empty `q` does not narrow the list.
-- When `manage_scope` is set, each skill also carries `requires` (the conditions from its frontmatter, such as `["library"]`; omitted when none), `versions` (how many versions its history keeps; omitted when none or for plugin and built-in skills) and `learned` (only for a global or project bundle the Agent created: `created_by` `chat` or `review`, `session_id` of the conversation it was created in when recorded, and `reviewed`). `reviewed` is `true` once the owner marked it with `POST /v1/skills/review`, or when it was created more than 14 days ago. The response also carries `warning_details`: the `warnings` as `{path, reason}` objects (`path` is the file or directory, or `builtin <name>`).
+- Without `manage_scope`, skills turned off through `PUT /v1/skills/state` are left out, and a disabled skill does not hide an enabled skill of the same name from a lower-precedence source.
+- When `manage_scope` is set, disabled skills remain listed with `disabled: true` (omitted when enabled). Each skill also carries `requires` (the conditions from its frontmatter, such as `["library"]`; omitted when none), `versions` (how many versions its history keeps; omitted when none or for plugin and built-in skills), `learned` (only for a global or project bundle the Agent created: `created_by` `chat` or `review`, `session_id` of the conversation it was created in when recorded, and `reviewed`), and `usage` (`{ "count": <integer>, "last_used_at": "<RFC 3339 UTC>" }` once the model has read its `SKILL.md`; omitted when unused). `reviewed` is `true` once the owner marked it with `POST /v1/skills/review`, or when it was created more than 14 days ago. The response also carries `warning_details`: the `warnings` as `{path, reason}` objects (`path` is the file or directory, or `builtin <name>`).
 
 Request: no body.
 
@@ -7791,7 +7818,8 @@ With `manage_scope`:
       "source": "global",
       "digest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "versions": 2,
-      "learned": { "created_by": "chat", "session_id": "s_123", "reviewed": false }
+      "learned": { "created_by": "chat", "session_id": "s_123", "reviewed": false },
+      "usage": { "count": 4, "last_used_at": "2026-11-30T06:00:00Z" }
     }
   ],
   "warnings": ["/home/me/.gyres/skills/broken/SKILL.md: missing YAML frontmatter"],
@@ -7918,7 +7946,7 @@ Errors:
 - `404` `project not found`
 - `409` a bundle changed since it was inspected, or a skill of that name is already installed (send `replace`)
 
-Events: none.
+Events: `skills.changed` (when at least one bundle was written).
 
 ### POST /v1/skills/uninstall
 
@@ -7965,7 +7993,7 @@ Errors:
 - `409` Skill changed; refresh the list and try again (this is also the result when `expected_digest` is empty)
 - `500` the file could not be removed
 
-Events: none.
+Events: `skills.changed`.
 
 ### POST /v1/skills/review
 
@@ -8003,6 +8031,49 @@ Errors:
 - `409` this skill was not learned by the Agent
 
 Events: none.
+
+### PUT /v1/skills/state
+
+Auth: admin
+Effect: Enables or disables one listed skill without deleting or modifying its files. Works for project, global, plugin, and built-in skills. A disabled skill is omitted from new or reloaded conversation catalogs and does not hide an enabled skill of the same name from a lower-precedence source; it remains visible in management listings (`manage_scope`). Conversations that already have a catalog keep it until reloaded. The response sends `Cache-Control: no-store`.
+
+Request:
+
+```json
+{
+  "source": "builtin",
+  "name": "widgets",
+  "enabled": false
+}
+```
+
+- The body is one JSON object of at most 8192 bytes and may contain only `source`, `name`, `path`, and `enabled`.
+- `enabled` (boolean) is required.
+- Identify the skill with `source` and `name` (both strings from the management listing), or alternatively with `path` (the skill's `SKILL.md` path from the management listing).
+
+Response: `200`
+
+```json
+{
+  "source": "builtin",
+  "name": "widgets",
+  "path": "/home/me/.gyres/builtin-skills/0123456789abcdef/widgets/SKILL.md",
+  "enabled": false,
+  "disabled": true,
+  "context_reload_required": true
+}
+```
+
+- `context_reload_required` is always `true`.
+
+Errors:
+
+- `400` source and name (or path) and enabled are required
+- `403` the key is not an administrator's
+- `404` Skill not found
+- `500` the state could not be saved
+
+Events: `skills.changed`.
 
 ### GET /v1/skills/bundle
 
@@ -9103,7 +9174,7 @@ Events: `session.task`. When this conversation is a child, the parent emits `ses
 ### POST /v1/sessions/{id}/messages
 
 Auth: any key (administrator key when the conversation uses Codex, Grok, pi or Claude and that agent does not allow non-administrators)
-Effect: Queues one message for the turn that is running. It does not start a turn. The same `id` with the same content is accepted again, including after the message was delivered or the turn ended, and does not create a second message. The mode is the Core running-input mode at this moment (`steer` or `queue`), except a Grok turn always queues.
+Effect: Submits one message for the turn that is running. It does not start a turn. The same `id` with the same content is accepted again, including after the message was delivered or the turn ended, and does not create a second message. Core applies the current running-input mode (`steer`, `queue`, or `interrupt`): executors without steering (Grok, dsh, Cursor) fall back from `steer` to `queue`; `interrupt` interrupts the active step or external-agent turn and delivers the message next without ending the run (demoting to `queue` while context compaction is running, undelivered subagents are active, or the head pending message is held for editing).
 
 Path: `id` conversation handle.
 
@@ -9129,11 +9200,12 @@ Response: `200`
 {
   "session_id": "2026-10-14T12-04-05_018f3a2b-7c4d-7e5f-a6b7-8c9d0e1f2a3b",
   "queued": true,
-  "id": "queued_0123456789abcdef0123456789abcdef"
+  "id": "queued_0123456789abcdef0123456789abcdef",
+  "mode": "steer"
 }
 ```
 
-`queued` is true when the message is waiting and when this `id` was already accepted. `id` is the id to use on the pending-message routes. Read `GET …/pending-messages` for `mode`.
+`queued` is true when the message is accepted and when this `id` was already accepted. `id` is the id to use on the pending-message routes. `mode` is the effective mode Core applied (`steer`, `queue`, or `interrupt`, reflecting any fallback or demotion). Read `GET …/pending-messages` for the waiting list (`messages[].mode` stays `steer` or `queue`).
 
 Errors:
 
@@ -9555,7 +9627,7 @@ A plan is one JSON object. Create and update send the fields below; a saved plan
 - `id` (string): plan id. Set by Core.
 - `state` (string): `active` (the clock will start it), `paused` or `completed`. A deleted plan is not returned.
 - `reason` (string, omitted when empty): why a plan was paused because an execution could not start (the conversation or its workspace is gone, or the access key that last saved the plan was revoked), or why Core paused it (`its Task is capped: …`, `its Task is paused`, `its plugin is off`, `ships paused: resume it to turn it on`). Update and resume clear it.
-- `plugin`, `plugin_schedule` (strings, omitted when empty; Core 0.114+): the plugin that declared the plan in its `plugin.json` and the declaration's id ([plugin schedules](../../docs/plugins.md#schedules)). Core creates such a plan (one per project for a project-scoped declaration), pauses it while the plugin is off and resumes the ones it paused when the plugin is on again, removes it when the plugin, the declaration or the project is removed, and rewrites its `name`, `prompt` and `monitor` when the declaration changes; everything else (state, timing, model, `deliver`, `notify`) is the owner's. Deleting it keeps it deleted. An update may not change its `project_id`, `mode` or `task_id` (`400`).
+- `plugin`, `plugin_schedule` (strings, omitted when empty; Core 0.114+): the plugin that declared the plan in its `plugin.json` and the declaration's id. Core auto-creates `core`-scoped declarations and project-scoped declarations with `active: true`; inactive-by-default project-scoped declarations are instead exposed under `plugin_templates` on `GET /v1/schedules` and materialized per project on demand through `POST /v1/schedules/plugin-templates/enable`. Core pauses a plugin's active plans while the plugin is off and resumes the ones it paused when the plugin is on again, removes them when the plugin, the declaration or the project is removed, and rewrites `name`, `prompt` and `monitor` when the declaration changes; everything else (state, timing, model, `deliver`, `notify`) is the owner's. Deleting an auto-created plan keeps it deleted; deleting an on-demand project plan removes that project from `enabled_projects` so it can be enabled again. An update may not change its `project_id`, `mode` or `task_id` (`400`).
 - `next_run_at` (timestamp): when the next execution may start. `0001-01-01T00:00:00Z` means there is none. A manual run does not move it. After any other execution finishes, it is recalculated from that finish time.
 - `created_at`, `updated_at` (timestamps).
 - `completed_runs` (int): executions counted toward `max_runs`.
@@ -9642,7 +9714,17 @@ Response: `200`
     {"id": "feishu", "kind": "feishu", "bot_id": "bot_primary"},
     {"id": "feishu-1a2b3c4d", "kind": "feishu", "bot_id": "bot_writer"}
   ],
-  "notify_default": "errors"
+  "notify_default": "errors",
+  "plugin_templates": [
+    {
+      "plugin": "buffer",
+      "schedule_id": "triage",
+      "name": "Findings triage",
+      "timing": { "kind": "interval", "seconds": 259200 },
+      "monitor": true,
+      "enabled_projects": ["3f1a2b4c-5d6e-7890-abcd-ef1234567890"]
+    }
+  ]
 }
 ```
 
@@ -9653,6 +9735,7 @@ Response: `200`
 - `deliver_channels` is every configured channel app a plan may deliver to, of any Bot, by kind in display order, then in the order the apps were added; `[]` when there is none. `bot_id` is the Bot the app talks to now. Send an `id`, `local` or `main` in `deliver`.
 - `deliver_kinds` is kept for older clients: the `deliver_channels` ids that equal their kind (each kind's first app), or `[]`.
 - `notify_default` is the Core-wide level a plan with `notify` `default` uses: `all`, `errors` or `never`; `errors` on a Core that was never set.
+- `plugin_templates` (omitted when empty) lists every inactive-by-default project-scoped schedule declared by currently enabled, valid plugins, in plugin-name order then declaration order. Each item gives `plugin`, `schedule_id`, `name`, `timing`, `monitor`, and `enabled_projects` (sorted project ids that already have a live, non-deleted plan for that template, or `[]`).
 
 Errors:
 
@@ -9739,6 +9822,35 @@ Errors:
 - `503` scheduler is not running, or scheduler storage is unavailable
 
 Events: `schedules.changed`
+
+### POST /v1/schedules/plugin-templates/enable
+
+Auth: any key
+Effect: Materializes an on-demand project-scoped plugin schedule template for the chosen project in state `active`, and returns the saved plan. If a live plan already exists for that `(plugin, schedule_id, project_id)`: returns it unchanged when already `active`, or resumes it to `active` (computing the next run from now when unset or in the past) when `paused` or `completed`. If a previously enabled plan was deleted, a fresh `active` plan is created.
+
+Request:
+
+```json
+{
+  "plugin": "buffer",
+  "schedule_id": "triage",
+  "project_id": "3f1a2b4c-5d6e-7890-abcd-ef1234567890"
+}
+```
+
+- The body is one JSON object of at most 4096 bytes. `plugin`, `schedule_id` and `project_id` are required non-empty strings.
+
+Response: `200`, the saved plan as in `GET /v1/schedules` `jobs`.
+
+Errors:
+
+- `400` invalid body, missing `plugin`/`schedule_id`/`project_id`, the declared schedule is not an on-demand project-scoped template, or the project workspace is unavailable
+- `404` plugin not found, plugin schedule template not found, or project not found
+- `409` plugin is not enabled, or an existing plan cannot be resumed (maximum runs reached or deadline has passed)
+- `500` failed to list plugins or projects, or failed to save the plan
+- `503` scheduler is not running, scheduler storage is unavailable, or plugin schedules are not available
+
+Events: `schedules.changed` (when a plan is created or resumed)
 
 ### PUT /v1/schedules/{job}
 
@@ -10248,8 +10360,9 @@ Omitted as a whole when empty. Field names are camelCase.
 - `contextEpoch`: string.
 - `contextUpdateKey`: string. The four values listed under list rows mark a context record.
 - `importedFrom`: `terminal` when the record was copied from a terminal session.
-- `source`: `bot` when the Bot sent the message into a conversation it opened.
+- `source`: `bot` when the Bot sent the message into a conversation it opened, `schedule` for a Core-delivered report in a Bot chat, `peer` for a peer Bot's question, or `plugin:<name>` when a plugin sent it.
 - `targetSessionId`: on a notice Core recorded in a Bot chat about another conversation (an idle reminder), that conversation's id.
+- `report`: `{"kind","step","title","needs_decision"}` on a Core-written system report or peer question stored as a `user` record so the model reads it while clients render it as a report block rather than the owner's bubble. `kind` is `schedule`, `supervisor`, `reminder`, `task`, or `peer`. `step` (for `supervisor`: `milestone`, `escalate`, or `complete`), `title`, and `needs_decision` (`true` when waiting on the owner's decision) are omitted when empty or false. Older records without `report` carry `source` `schedule` or `peer` alone.
 
 ## Messages
 
@@ -12671,7 +12784,7 @@ Query: all optional.
 - `model`, `provider`, `purpose`, `source` and `status` keep rows whose field is exactly that string.
 - `from` and `to` are RFC3339. `from` is inclusive and `to` is exclusive (`started` >= `from` and `started` < `to`). When both are set, `to` must be after `from`. A date with no time is rejected.
 - `origin` is `interactive`, `scheduled`, `compaction`, `memory_review` or `recap`. Omitted returns every bucket. It narrows the page, the summary, and every breakdown except `breakdown.origins`.
-- `executor` is omitted, `gyres`, `all`, `agents`, `codex`, `grok` or `claude`. Omitted and `gyres` keep Core's own rows (a missing `executor` counts as `gyres`). `agents` keeps every external-agent row. `all` keeps every row. `codex`, `grok` and `claude` keep that agent. It narrows the page, the summary, and every breakdown except `breakdown.executors`.
+- `executor` is omitted, `gyres`, `all`, `agents`, `codex`, `grok`, `claude`, `pi` or `dsh`. Omitted and `gyres` keep Core's own rows (a missing `executor` counts as `gyres`). `agents` keeps every external-agent row. `all` keeps every row. `codex`, `grok`, `claude` and `pi` keep that agent (`dsh` is accepted and has no per-turn rows). It narrows the page, the summary, and every breakdown except `breakdown.executors`.
 - `masked` is `true` (keep only rows where the privacy plugin masked at least one value) or `false`. Omitted means `false`.
 - `project` is a Project id. It keeps the rows of that Project's conversations: every conversation bound to the Project's workspace (its chats and their side lanes, scheduled runs in it, Task attempts in it) and every conversation of a Task that belongs to the Project. Requests without a conversation (hooks and plugins outside a chat) are left out. It narrows the page, the summary and every breakdown. An unknown id is `404`.
 - `tz` is an integer number of minutes, from -840 to 840, the same value JavaScript's `getTimezoneOffset()` returns. It names `breakdown.days` and `breakdown.day_models` and places `breakdown.hours`: that many minutes are subtracted from the UTC time (a negative value moves the clock forward) and the result is formatted `YYYY-MM-DD` (or read as weekday and hour). One offset applies to the whole range; daylight-saving changes inside it are not modelled. Omitted means `0`.
@@ -12914,7 +13027,7 @@ Response: `200`
 - `records` is the page, newest `started` first. The same `started` is ordered by `id` descending. The array is empty, not null, when nothing matches. `total` counts every matching row, not just the page. `summary` and `breakdown` also cover every matching row.
 - `version` is `1`. `id` is 32 lowercase hex and identifies one attempt. `request_id` is the logical request; retries share it and get a new `id` and a higher `attempt`. `session_id` is the conversation. `lane` is omitted for the main lane; otherwise `session_id` is the base conversation and the lane handle is `session_id`, a tilde, and `lane`. `run_id` is the run. `schedule_id` is set when a scheduled task started the run.
 - `source` is the label the turn was started with, such as `interactive`, `scheduled` or `background`. `provider` and `model` are what the request was sent to. `fallback_from` is `provider id/model` of the conversation's model when a fallback model served this request instead, and is omitted otherwise.
-- `format` is `chat_completions` or `responses` for Core's own request. For an external-agent row it is the agent name, `codex`, `grok` or `claude`.
+- `format` is `chat_completions` or `responses` for Core's own request. For an external-agent row it is the agent name, `codex`, `grok`, `claude` or `pi`.
 - `purpose` is why the request was made: `chat`, `compaction`, `memory_review`, `recap`, or a hook or plugin purpose. Older rows may omit it; that means chat.
 - `caller` is omitted for Core's own requests. It is `hook:` plus a handler id, or `key:` plus an access key id, when the request was made for that caller.
 - `started` is when the attempt began; once a Core attempt finishes, it is when the request was sent to the provider. `finished` is omitted until it ends; for a Core attempt it is when the stream ended. `duration_ms` is the model call, not tool time, and is `0` until the attempt finishes. These match the `usage` event's `started_at` and `finished_at`.
@@ -12924,7 +13037,7 @@ Response: `200`
 - `status` is `running` while the attempt is open, then `completed`, `failed` or `cancelled`. An attempt still `running` when Core restarts is returned as `interrupted`.
 - `usage_state` is `reported` when a successful attempt included usage, `partial` when a failed or cancelled attempt included some, and `unknown` when none arrived. Do not read zeros as a bill when `usage_state` is `unknown`. A restarted `running` attempt is returned as `unknown`. An external-agent row is `reported` when its `status` is `completed` and `partial` otherwise.
 - `usage.input_tokens` is non-cached input. `output_tokens` includes reasoning tokens when the provider includes them there. `cache_read_tokens` and `cache_write_tokens` are separate. `cache_usage_reported` is true when the provider reported cache figures, and is omitted when false.
-- `executor` is omitted for Core (read those rows as `gyres`) and is `codex`, `grok` or `claude` for an external agent. `cost_usd` is that agent's own estimate for the turn, and `cost_source` is `agent_estimate`. Both are omitted when the agent gave no estimate. Core does not price its own requests.
+- `executor` is omitted for Core (read those rows as `gyres`) and is `codex`, `grok`, `claude` or `pi` for an external agent. `cost_usd` is that agent's own estimate for the turn, and `cost_source` is `agent_estimate`. Both are omitted when the agent gave no estimate. Core does not price its own requests.
 - `error` on a failed Core attempt is `模型请求失败；详情见所属对话`. On a cancelled Core attempt it is `请求已取消`. `failure`, when present, is the same shape as a request error's `failure` (`code`, `message`, `http_status`, `details`) and is a sanitised provider error. A cancelled attempt omits `failure`.
 - `masked` is how many values the privacy plugin replaced with placeholders in a Core request, and `masked_kinds` their kinds, sorted and distinct. Both are omitted when nothing was masked. Values are never recorded.
 - `diagnostics`, when present, compares this attempt with the previous one for the same conversation and purpose. It holds hashes only, never the prompt. `kind` is `baseline`, `unchanged`, `append_only`, `changed` or `limited`. `changes` lists what moved: `route`, `context`, `system`, `tools`, `parameters`, `history`. `previous_attempt` is the earlier attempt id. `first_difference` names the first item that differs. `common_items`, `item_count` and `previous_items` count items. `request_bytes` is the payload size. `body_hash`, `system_hash`, `tools_hash` and `parameters_hash` are hex digests. `context_epoch` names the context snapshot. `limited` is true when the comparison stopped at 4096 items.
@@ -13457,7 +13570,7 @@ Sent once when the stream opens, before any other frame.
   "version": "1.4.0",
   "instance_id": "0123456789abcdef0123456789abcdef",
   "storage_space": { "data": "ok", "home": "low" },
-  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed"]
+  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed", "skills.changed"]
 }
 ```
 
@@ -13774,6 +13887,18 @@ No `session_id`.
 
 Refetch: `GET /v1/plugins`.
 
+### skills.changed
+
+A skill was enabled, disabled, installed, or uninstalled. Optional: listed in `ready.publishes`.
+
+```json
+{ "type": "skills.changed" }
+```
+
+No `session_id`.
+
+Refetch: `GET /v1/skills`.
+
 ### tls.changed
 
 Core's HTTPS state or settings changed: anything `GET /v1/tls` reports except the handshake-error count. Optional: listed in `ready.publishes`.
@@ -13818,7 +13943,7 @@ Every stored frame's `data` is one JSON object with a `type`. The opening frame 
 - `usage` is `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, and optional `cache_usage_reported`.
 - `turn` is omitted when the row is not on a journal turn. `status` is `running` until the turn finishes, then `completed`, `failed`, `cancelled`, or `interrupted`. `finished_at` is omitted while running.
 - `shared` is `true` on rows a side lane shares with the main conversation. Omitted otherwise.
-- `metadata`, when present, may include `skill` (`name`), `authorId`, `authorParticipantId`, `targetParticipantIds`, `dispatchId`, `backgroundTrigger` (`kind`, `triggerId`, optional `label`), `internalMessage`, `contextEpoch`, `contextUpdateKey`, `importedFrom` (`terminal` when the row was copied from a terminal session), `source` (`bot` when the Bot sent the message), and `targetSessionId` (the conversation a Bot notice is about). `internalMessage` is `subAgentCompletion`, `turnAborted`, `dateStampReminder`, `goalContinuation`, `contextUpdate`, `coreMessage`, or `botTaskResult`.
+- `metadata`, when present, may include `skill` (`name`), `authorId`, `authorParticipantId`, `targetParticipantIds`, `dispatchId`, `backgroundTrigger` (`kind`, `triggerId`, optional `label`), `internalMessage`, `contextEpoch`, `contextUpdateKey`, `importedFrom` (`terminal` when the row was copied from a terminal session), `source` (`bot`, `schedule`, `peer`, or `plugin:<name>`), `targetSessionId` (the conversation a Bot notice is about), and `report` (`kind`, optional `step`, `title`, and `needs_decision` for Core-written system reports and peer questions). `internalMessage` is `subAgentCompletion`, `turnAborted`, `dateStampReminder`, `goalContinuation`, `contextUpdate`, `coreMessage`, or `botTaskResult`.
 
 `stop_reason` on an assistant message is `end_turn`, `tool_use`, `max_tokens`, `error`, or `aborted`. `failure`, when an error string is present, is `{ "code", "message", "http_status", "details" }`. `http_status` and `details` are omitted when empty. `code` is a safe classification such as `request_failed`, `rate_limited`, `timeout`, or `connection_failed`.
 

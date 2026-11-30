@@ -63,6 +63,7 @@ Response: `200`
           "name": "hello-gyres.look",
           "model_name": "hello-gyres__look",
           "description": "Look up a word",
+          "summary": { "en": "Look up a word", "zh": "查询一个词" },
           "side_effect": "read",
           "replay": "",
           "deferred": false,
@@ -127,7 +128,7 @@ Response: `200`
 - `commands` are the plugin's slash commands (empty when none): `name`, `description`, optional `descriptions` (by language tag, such as `zh` or `zh-Hant`), `argument_hint`, `argument_hints` and `subcommands` (`name`, `description`, `descriptions`, `takes_argument`). A command is sent as an ordinary message, `/<name> <text>`, in a conversation where the plugin runs; list them in your `/` menu for Gyres conversations (not external agents).
 - `handlers` are the plugin's hooks. `id` is `name/` plus the id from the plugin. A command argument that was written `./...` is an absolute path. `mode` is `command` (one process per event) or `process` (one long-lived process). `timeout_ms` and `on_error` (`continue` or `stop`) are filled in when omitted in the file. `env` is present only when the handler has environment keys, and every value is `""`. `tool`, `slash`, `project`, `source`, `purpose` and `executor` appear only when set. Setting values are not included.
 - `skills` is empty when the plugin has no skills directory. Each `path` is that skill's file.
-- `tools` is what the plugin declares. `name` is `plugin.tool` (the name people see). `model_name` is `plugin__tool` (the name a model calls). The path of `POST /v1/plugins/{name}/tools/{tool}` uses the short tool name, `look` in the example, not `name` or `model_name`. `side_effect` is `read` or `write` (`write` when omitted). `replay` is `safe`, `never`, `interrupt`, or `""`. `handler` is the namespaced handler id. `settings_page` is present and `true` for a tool that serves the plugin's settings page only: Core never offers it to a model, and only an administrator key may call it. The argument schema is not included.
+- `tools` is what the plugin declares. `name` is `plugin.tool` (the name people see). `model_name` is `plugin__tool` (the name a model calls). The path of `POST /v1/plugins/{name}/tools/{tool}` uses the short tool name, `look` in the example, not `name` or `model_name`. `summary`, present only when declared, maps language tags (`en`, `zh`, `zh-hant`, …) to short one-line owner-facing summaries (at most 120 characters each; never sent to a model); pick the active language, falling back to `en`, then `description`. `side_effect` is `read` or `write` (`write` when omitted). `replay` is `safe`, `never`, `interrupt`, or `""`. `handler` is the namespaced handler id. `settings_page` is present and `true` for a tool that serves the plugin's settings page only: Core never offers it to a model, and only an administrator key may call it. The argument schema is not included.
 - `mcp` is the servers the plugin declares. `transport` is `stdio` or `http`. `env` and `headers` are sorted names only (`null` when there are none); values are never included. `args` is an array, or `null` when omitted.
 - `settings` is the declared list, which may be empty. `type` is `string`, `number`, `boolean` or `enum`. `secret`, `label`, `description` and `required` are always present; `labels` and `descriptions` (per-language versions, by language tag) only when declared. `default` and `options` are present only when declared (`options` is for `enum`). A secret has `set` (boolean) and never `value`. A non-secret has `value` only when a value is currently in force.
 - `web` is `null` when the plugin has no pages. Otherwise it has the keys that are declared: `panel` and `widget` are paths such as `ui/panel.html`, and `page` is `{ "file", "title", "icon", "titles"?, "badge"?, "show_at_zero"? }`. `icon` is `alert`, `inbox`, `list`, `chart`, `bell`, `book`, `flag` or `puzzle`. `titles` maps a language tag such as `zh` to a title. `badge` names one of the plugin's own read tools. `settings` is `{ "file", "title", "titles"? }`: a page shown as a tab of the plugin's detail in Settings → Plugins. `send` is present and `true` when the panel may send a message into its conversation (`POST /v1/plugins/{name}/send`).
@@ -487,7 +488,7 @@ Events: `approvals.changed` when a write tool is recorded as approved and was no
 ### POST /v1/plugins/{name}/send
 
 Auth: any key
-Effect: Writes a message from the plugin's panel into the conversation the panel is attached to. The message is a user message whose record has `metadata.source` `plugin:<name>`. Into a running turn it steers or queues per the running-input setting; otherwise it starts a run. No approval card.
+Effect: Writes a message from the plugin's panel into the conversation the panel is attached to. The message is a user message whose record has `metadata.source` `plugin:<name>`. Into a running turn it follows the running-input setting (`steer`, `queue`, or `interrupt`); otherwise it starts a run. No approval card.
 
 Path: `name` plugin name.
 

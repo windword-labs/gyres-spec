@@ -29,7 +29,7 @@ A plan is one JSON object. Create and update send the fields below; a saved plan
 - `id` (string): plan id. Set by Core.
 - `state` (string): `active` (the clock will start it), `paused` or `completed`. A deleted plan is not returned.
 - `reason` (string, omitted when empty): why a plan was paused because an execution could not start (the conversation or its workspace is gone, or the access key that last saved the plan was revoked), or why Core paused it (`its Task is capped: …`, `its Task is paused`, `its plugin is off`, `ships paused: resume it to turn it on`). Update and resume clear it.
-- `plugin`, `plugin_schedule` (strings, omitted when empty; Core 0.114+): the plugin that declared the plan in its `plugin.json` and the declaration's id ([plugin schedules](../../docs/plugins.md#schedules)). Core creates such a plan (one per project for a project-scoped declaration), pauses it while the plugin is off and resumes the ones it paused when the plugin is on again, removes it when the plugin, the declaration or the project is removed, and rewrites its `name`, `prompt` and `monitor` when the declaration changes; everything else (state, timing, model, `deliver`, `notify`) is the owner's. Deleting it keeps it deleted. An update may not change its `project_id`, `mode` or `task_id` (`400`).
+- `plugin`, `plugin_schedule` (strings, omitted when empty; Core 0.114+): the plugin that declared the plan in its `plugin.json` and the declaration's id. Core auto-creates `core`-scoped declarations and project-scoped declarations with `active: true`; inactive-by-default project-scoped declarations are instead exposed under `plugin_templates` on `GET /v1/schedules` and materialized per project on demand through `POST /v1/schedules/plugin-templates/enable`. Core pauses a plugin's active plans while the plugin is off and resumes the ones it paused when the plugin is on again, removes them when the plugin, the declaration or the project is removed, and rewrites `name`, `prompt` and `monitor` when the declaration changes; everything else (state, timing, model, `deliver`, `notify`) is the owner's. Deleting an auto-created plan keeps it deleted; deleting an on-demand project plan removes that project from `enabled_projects` so it can be enabled again. An update may not change its `project_id`, `mode` or `task_id` (`400`).
 - `next_run_at` (timestamp): when the next execution may start. `0001-01-01T00:00:00Z` means there is none. A manual run does not move it. After any other execution finishes, it is recalculated from that finish time.
 - `created_at`, `updated_at` (timestamps).
 - `completed_runs` (int): executions counted toward `max_runs`.
@@ -116,7 +116,17 @@ Response: `200`
     {"id": "feishu", "kind": "feishu", "bot_id": "bot_primary"},
     {"id": "feishu-1a2b3c4d", "kind": "feishu", "bot_id": "bot_writer"}
   ],
-  "notify_default": "errors"
+  "notify_default": "errors",
+  "plugin_templates": [
+    {
+      "plugin": "buffer",
+      "schedule_id": "triage",
+      "name": "Findings triage",
+      "timing": { "kind": "interval", "seconds": 259200 },
+      "monitor": true,
+      "enabled_projects": ["3f1a2b4c-5d6e-7890-abcd-ef1234567890"]
+    }
+  ]
 }
 ```
 
@@ -127,6 +137,7 @@ Response: `200`
 - `deliver_channels` is every configured channel app a plan may deliver to, of any Bot, by kind in display order, then in the order the apps were added; `[]` when there is none. `bot_id` is the Bot the app talks to now. Send an `id`, `local` or `main` in `deliver`.
 - `deliver_kinds` is kept for older clients: the `deliver_channels` ids that equal their kind (each kind's first app), or `[]`.
 - `notify_default` is the Core-wide level a plan with `notify` `default` uses: `all`, `errors` or `never`; `errors` on a Core that was never set.
+- `plugin_templates` (omitted when empty) lists every inactive-by-default project-scoped schedule declared by currently enabled, valid plugins, in plugin-name order then declaration order. Each item gives `plugin`, `schedule_id`, `name`, `timing`, `monitor`, and `enabled_projects` (sorted project ids that already have a live, non-deleted plan for that template, or `[]`).
 
 Errors:
 
@@ -213,6 +224,35 @@ Errors:
 - `503` scheduler is not running, or scheduler storage is unavailable
 
 Events: `schedules.changed`
+
+### POST /v1/schedules/plugin-templates/enable
+
+Auth: any key
+Effect: Materializes an on-demand project-scoped plugin schedule template for the chosen project in state `active`, and returns the saved plan. If a live plan already exists for that `(plugin, schedule_id, project_id)`: returns it unchanged when already `active`, or resumes it to `active` (computing the next run from now when unset or in the past) when `paused` or `completed`. If a previously enabled plan was deleted, a fresh `active` plan is created.
+
+Request:
+
+```json
+{
+  "plugin": "buffer",
+  "schedule_id": "triage",
+  "project_id": "3f1a2b4c-5d6e-7890-abcd-ef1234567890"
+}
+```
+
+- The body is one JSON object of at most 4096 bytes. `plugin`, `schedule_id` and `project_id` are required non-empty strings.
+
+Response: `200`, the saved plan as in `GET /v1/schedules` `jobs`.
+
+Errors:
+
+- `400` invalid body, missing `plugin`/`schedule_id`/`project_id`, the declared schedule is not an on-demand project-scoped template, or the project workspace is unavailable
+- `404` plugin not found, plugin schedule template not found, or project not found
+- `409` plugin is not enabled, or an existing plan cannot be resumed (maximum runs reached or deadline has passed)
+- `500` failed to list plugins or projects, or failed to save the plan
+- `503` scheduler is not running, scheduler storage is unavailable, or plugin schedules are not available
+
+Events: `schedules.changed` (when a plan is created or resumed)
 
 ### PUT /v1/schedules/{job}
 

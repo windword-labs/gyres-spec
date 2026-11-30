@@ -255,7 +255,7 @@ Events: none.
 ### GET /v1/provider-settings
 
 Auth: admin
-Effect: Returns the provider list, which provider is selected, and the revision a later save must send back. API keys are never returned: `has_key` says whether one is stored. Send the whole document back on `PUT /v1/provider-settings`; fields left out are deleted, except a stored key, which stays unless the save replaces or clears it.
+Effect: Returns the provider list, which provider is selected, and the revision a later save must send back. API keys are never returned on this route: `has_key` says whether one is stored, and an administrator can reveal a stored key on demand through `POST /v1/provider-settings/{id}/reveal-key`. Send the whole document back on `PUT /v1/provider-settings`; fields left out are deleted, except a stored key, which stays unless the save replaces or clears it.
 
 Request: no body.
 
@@ -345,7 +345,7 @@ Events: none.
 ### GET /v1/running-input-settings
 
 Auth: any key
-Effect: Returns what a follow-up message does while a turn is running. `steer` folds it into the running turn. `queue` holds it until that turn finishes. A missing setting means `steer`.
+Effect: Returns what a follow-up message does while a turn is running. `steer` folds it into the running turn. `queue` holds it until that turn finishes. `interrupt` interrupts the active step (or external-agent turn) and delivers the new message next without ending the run. A missing setting means `steer`.
 
 Request: no body.
 
@@ -355,11 +355,11 @@ Response: `200`
 { "mode": "steer" }
 ```
 
-- `mode` is `steer` or `queue`.
+- `mode` is `steer`, `queue`, or `interrupt`.
 
 Errors:
 
-- `500` the stored mode is neither `steer` nor `queue`, or the setting could not be read
+- `500` the stored mode is not one of `steer`, `queue`, or `interrupt`, or the setting could not be read
 
 Events: none.
 
@@ -747,6 +747,30 @@ Errors:
 
 Events: `chat_defaults.changed` when the Settings default model changed; otherwise none.
 
+### POST /v1/provider-settings/{id}/reveal-key
+
+Auth: admin
+Effect: Returns the stored API key for provider `{id}` on demand, with `Cache-Control: no-store`. Records an audit log entry (timestamp, provider id and caller identity, never the key value).
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "api_key": "sk-example"
+}
+```
+
+Errors:
+
+- `401` missing or invalid access key
+- `403` administrator key required
+- `404` provider not found or no stored API key
+- `500` could not read provider settings
+
+Events: none.
+
 ### GET /v1/providers/quotas
 
 Auth: admin
@@ -878,7 +902,7 @@ Events: none.
 ### PUT /v1/running-input-settings
 
 Auth: any key
-Effect: Sets what a follow-up message does while a turn is running. `steer` folds it into the running turn. `queue` holds it until that turn finishes. An ordinary key may change it. A later `GET` returns this value.
+Effect: Sets what a follow-up message does while a turn is running. `steer` folds it into the running turn. `queue` holds it until that turn finishes. `interrupt` interrupts the active step (or external-agent turn) and delivers the new message next without ending the run. An ordinary key may change it. A later `GET` returns this value.
 
 Request:
 
@@ -886,7 +910,7 @@ Request:
 { "mode": "queue" }
 ```
 
-- `mode` must be `steer` or `queue`. Unknown fields are ignored. The body is at most 4096 bytes.
+- `mode` must be `steer`, `queue`, or `interrupt`. Unknown fields are ignored. The body is at most 4096 bytes.
 
 Response: `200`
 
@@ -896,7 +920,7 @@ Response: `200`
 
 Errors:
 
-- `400` mode must be steer or queue
+- `400` mode must be steer, queue, or interrupt
 - `500` Core has no home directory, or the setting could not be saved
 
 Events: none.

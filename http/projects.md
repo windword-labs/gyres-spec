@@ -758,7 +758,8 @@ Query: `session_id`, `project_id`, `cwd`, `manage_scope`, `q`. When more than on
 - With none of those three, the list is the global skills, plus plugin and built-in skills, and skills that require a library are left out. `manage_scope=all` together with none of those three is the management list: a fresh reading of every available project's primary directory, plus global, plugin, and built-in skills, including skills that require a library and skills a same-named skill of higher precedence (project, then global, then plugin, then built-in) hides from a conversation's catalog. A project whose primary directory is unavailable is skipped.
 - `manage_scope` (string) filters the list when it is set. `all` keeps every source. `global` keeps `source` `global`. `builtin` keeps `source` `builtin`. `project` keeps a source that is not `global`, not `builtin`, and does not start with `plugin:`. Any other value leaves `skills` empty. `warnings` is unchanged.
 - `q` (string) is a case-insensitive substring of `name` or `description`. It applies only when `manage_scope` is set. An empty `q` does not narrow the list.
-- When `manage_scope` is set, each skill also carries `requires` (the conditions from its frontmatter, such as `["library"]`; omitted when none), `versions` (how many versions its history keeps; omitted when none or for plugin and built-in skills) and `learned` (only for a global or project bundle the Agent created: `created_by` `chat` or `review`, `session_id` of the conversation it was created in when recorded, and `reviewed`). `reviewed` is `true` once the owner marked it with `POST /v1/skills/review`, or when it was created more than 14 days ago. The response also carries `warning_details`: the `warnings` as `{path, reason}` objects (`path` is the file or directory, or `builtin <name>`).
+- Without `manage_scope`, skills turned off through `PUT /v1/skills/state` are left out, and a disabled skill does not hide an enabled skill of the same name from a lower-precedence source.
+- When `manage_scope` is set, disabled skills remain listed with `disabled: true` (omitted when enabled). Each skill also carries `requires` (the conditions from its frontmatter, such as `["library"]`; omitted when none), `versions` (how many versions its history keeps; omitted when none or for plugin and built-in skills), `learned` (only for a global or project bundle the Agent created: `created_by` `chat` or `review`, `session_id` of the conversation it was created in when recorded, and `reviewed`), and `usage` (`{ "count": <integer>, "last_used_at": "<RFC 3339 UTC>" }` once the model has read its `SKILL.md`; omitted when unused). `reviewed` is `true` once the owner marked it with `POST /v1/skills/review`, or when it was created more than 14 days ago. The response also carries `warning_details`: the `warnings` as `{path, reason}` objects (`path` is the file or directory, or `builtin <name>`).
 
 Request: no body.
 
@@ -791,7 +792,8 @@ With `manage_scope`:
       "source": "global",
       "digest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "versions": 2,
-      "learned": { "created_by": "chat", "session_id": "s_123", "reviewed": false }
+      "learned": { "created_by": "chat", "session_id": "s_123", "reviewed": false },
+      "usage": { "count": 4, "last_used_at": "2026-11-30T06:00:00Z" }
     }
   ],
   "warnings": ["/home/me/.gyres/skills/broken/SKILL.md: missing YAML frontmatter"],
@@ -918,7 +920,7 @@ Errors:
 - `404` `project not found`
 - `409` a bundle changed since it was inspected, or a skill of that name is already installed (send `replace`)
 
-Events: none.
+Events: `skills.changed` (when at least one bundle was written).
 
 ### POST /v1/skills/uninstall
 
@@ -965,7 +967,7 @@ Errors:
 - `409` Skill changed; refresh the list and try again (this is also the result when `expected_digest` is empty)
 - `500` the file could not be removed
 
-Events: none.
+Events: `skills.changed`.
 
 ### POST /v1/skills/review
 
@@ -1003,6 +1005,49 @@ Errors:
 - `409` this skill was not learned by the Agent
 
 Events: none.
+
+### PUT /v1/skills/state
+
+Auth: admin
+Effect: Enables or disables one listed skill without deleting or modifying its files. Works for project, global, plugin, and built-in skills. A disabled skill is omitted from new or reloaded conversation catalogs and does not hide an enabled skill of the same name from a lower-precedence source; it remains visible in management listings (`manage_scope`). Conversations that already have a catalog keep it until reloaded. The response sends `Cache-Control: no-store`.
+
+Request:
+
+```json
+{
+  "source": "builtin",
+  "name": "widgets",
+  "enabled": false
+}
+```
+
+- The body is one JSON object of at most 8192 bytes and may contain only `source`, `name`, `path`, and `enabled`.
+- `enabled` (boolean) is required.
+- Identify the skill with `source` and `name` (both strings from the management listing), or alternatively with `path` (the skill's `SKILL.md` path from the management listing).
+
+Response: `200`
+
+```json
+{
+  "source": "builtin",
+  "name": "widgets",
+  "path": "/home/me/.gyres/builtin-skills/0123456789abcdef/widgets/SKILL.md",
+  "enabled": false,
+  "disabled": true,
+  "context_reload_required": true
+}
+```
+
+- `context_reload_required` is always `true`.
+
+Errors:
+
+- `400` source and name (or path) and enabled are required
+- `403` the key is not an administrator's
+- `404` Skill not found
+- `500` the state could not be saved
+
+Events: `skills.changed`.
 
 ### GET /v1/skills/bundle
 

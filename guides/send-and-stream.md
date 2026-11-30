@@ -62,7 +62,7 @@ Apply frames in order. Ignore a `type` you do not know.
 
 ## 3. When a turn is already running
 
-`409` with the message `turn already running` (for an external agent, `turn already running or awaiting recovery`) means a turn is live. Do not start another. Queue a follow-up. The body has no mode field. Core stores it as `steer` or `queue` from the current running-input setting. A missing setting is `steer`. A Grok turn always stores `queue`. `steer` can enter at the next step. `queue` waits until the current work takes a follow-up.
+`409` with the message `turn already running` (for an external agent, `turn already running or awaiting recovery`) means a turn is live. Do not start another. Submit a follow-up. The body has no mode field. Core applies the current running-input setting (`steer`, `queue`, or `interrupt`; a missing setting is `steer`). Executors without steering (Grok, dsh, Cursor) fall back from `steer` to `queue`. `steer` can enter at the next step. `queue` waits until the current work takes a follow-up. `interrupt` interrupts the active step (or external-agent turn) and delivers the message next without ending the run, demoting to `queue` while compacting, waiting on undelivered subagents, or holding a head message for editing.
 
 ```bash
 curl -sS -X POST \
@@ -78,18 +78,19 @@ curl -sS -X POST \
 {
   "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
   "queued": true,
-  "id": "queued_0123456789abcdef0123456789abcdef"
+  "id": "queued_0123456789abcdef0123456789abcdef",
+  "mode": "steer"
 }
 ```
 
-`id` is optional, at most 128 characters. Send the same id on a retry; the same content is accepted again and does not create a second message. A different body with that id is `409` `message id already used`. `queued` is true both when the message is waiting and when this id was already accepted. Read the mode that was stored:
+`id` is optional, at most 128 characters. Send the same id on a retry; the same content is accepted again and does not create a second message. A different body with that id is `409` `message id already used`. `queued` is true both when the message is waiting and when this id was already accepted. `mode` is the effective mode Core applied (`steer`, `queue`, or `interrupt`). Read the pending list:
 
 ```bash
 curl -sS -H "Authorization: Bearer $GYRES_KEY" \
   http://127.0.0.1:15100/v1/sessions/2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789/pending-messages
 ```
 
-`messages[].mode` is `steer` or `queue`. The same route is how you show the waiting list. `GET /v1/running-input-settings` returns the setting (`{"mode":"steer"}` or `{"mode":"queue"}`); `PUT` the same path with that body changes it for later follow-ups.
+`messages[].mode` is `steer` or `queue`. The same route is how you show the waiting list. `GET /v1/running-input-settings` returns the setting (`{"mode":"steer"}`, `{"mode":"queue"}`, or `{"mode":"interrupt"}`); `PUT` the same path with that body changes it for later follow-ups.
 
 A different `409` means nothing is live, so `POST …/messages` will also fail (`no active turn ready for input`). The body is not the usual error envelope:
 

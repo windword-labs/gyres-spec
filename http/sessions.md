@@ -192,8 +192,9 @@ Omitted as a whole when empty. Field names are camelCase.
 - `contextEpoch`: string.
 - `contextUpdateKey`: string. The four values listed under list rows mark a context record.
 - `importedFrom`: `terminal` when the record was copied from a terminal session.
-- `source`: `bot` when the Bot sent the message into a conversation it opened.
+- `source`: `bot` when the Bot sent the message into a conversation it opened, `schedule` for a Core-delivered report in a Bot chat, `peer` for a peer Bot's question, or `plugin:<name>` when a plugin sent it.
 - `targetSessionId`: on a notice Core recorded in a Bot chat about another conversation (an idle reminder), that conversation's id.
+- `report`: `{"kind","step","title","needs_decision"}` on a Core-written system report or peer question stored as a `user` record so the model reads it while clients render it as a report block rather than the owner's bubble. `kind` is `schedule`, `supervisor`, `reminder`, `task`, or `peer`. `step` (for `supervisor`: `milestone`, `escalate`, or `complete`), `title`, and `needs_decision` (`true` when waiting on the owner's decision) are omitted when empty or false. Older records without `report` carry `source` `schedule` or `peer` alone.
 
 ## Messages
 

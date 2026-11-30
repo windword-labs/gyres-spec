@@ -243,12 +243,12 @@ Display fields. A value resolves, first one set wins, from the kind override, th
 | `cleanup_progress` | bool | | false | none |
 | `tool_preview_length` | int | 0 through 100000 | 0 | Feishu and Discord 40 |
 | `tool_progress_command` | bool | global only | false | none |
-| `busy_input_mode` | string | `interrupt`, `steer`, `queue` | `interrupt` | none |
+| `busy_input_mode` | string | `steer`, `queue`, `interrupt` | `steer` | none |
 | `followup_grace_seconds` | number | 0 through 60 | 3 | none |
 
-`tool_progress` is how much tool activity a channel shows: `off` none, `new` when the tool changes, `all` every call, `verbose` every call with its arguments, `log` nothing in the chat. `accumulate` edits one progress message; `separate` sends one message per line. `tool_progress_command` lets the owner send `/verbose` in the channel, which moves that kind's `tool_progress` one step along `off`, `new`, `all`, `verbose`, `log`, then back to `off`, and saves the step as the kind's override. `busy_input_mode` is what a direct message does while that kind's chat is busy: `interrupt` stops the running turn (it waits instead when that chat has subagents or is compacting), `steer` adds the message to the running turn or waits if that is refused, `queue` waits. `followup_grace_seconds` is how long after a turn starts a new message waits instead of interrupting; `0` turns that off.
+`tool_progress` is how much tool activity a channel shows: `off` none, `new` when the tool changes, `all` every call, `verbose` every call with its arguments, `log` nothing in the chat. `accumulate` edits one progress message; `separate` sends one message per line. `tool_progress_command` lets the owner send `/verbose` in the channel, which moves that kind's `tool_progress` one step along `off`, `new`, `all`, `verbose`, `log`, then back to `off`, and saves the step as the kind's override. `busy_input_mode` is what a direct message does while that kind's chat is busy: `steer` adds the message to the running turn or waits if that is refused, `queue` waits, `interrupt` stops the running turn (it waits instead when that chat has subagents or is compacting). `followup_grace_seconds` is how long after a turn starts a new message waits instead of interrupting; `0` turns that off.
 
-`display.builtin` is the global built-in column: `tool_progress` `all`, `tool_progress_grouping` `accumulate`, `show_reasoning` false, `reasoning_style` `code`, `interim_assistant_messages` true, `long_running_notifications` true, `cleanup_progress` false, `tool_preview_length` 0, `tool_progress_command` false, `busy_input_mode` `interrupt`, `followup_grace_seconds` 3.
+`display.builtin` is the global built-in column: `tool_progress` `all`, `tool_progress_grouping` `accumulate`, `show_reasoning` false, `reasoning_style` `code`, `interim_assistant_messages` true, `long_running_notifications` true, `cleanup_progress` false, `tool_preview_length` 0, `tool_progress_command` false, `busy_input_mode` `steer`, `followup_grace_seconds` 3.
 
 A `PUT` of `display` replaces the whole stored object. A field left out is cleared, not kept. `{"display":{}}` clears it. Unknown fields are rejected.
 
@@ -1026,7 +1026,7 @@ Response: `200`
       "cleanup_progress": false,
       "tool_preview_length": 0,
       "tool_progress_command": false,
-      "busy_input_mode": "interrupt",
+      "busy_input_mode": "steer",
       "followup_grace_seconds": 3
     }
   },
@@ -1048,7 +1048,7 @@ Response: `200`
           "cleanup_progress": false,
           "tool_preview_length": 40,
           "tool_progress_command": false,
-          "busy_input_mode": "interrupt",
+          "busy_input_mode": "steer",
           "followup_grace_seconds": 3
         },
         "effective": {
@@ -1061,7 +1061,7 @@ Response: `200`
           "cleanup_progress": false,
           "tool_preview_length": 40,
           "tool_progress_command": false,
-          "busy_input_mode": "interrupt",
+          "busy_input_mode": "steer",
           "followup_grace_seconds": 3
         }
       }
@@ -1083,7 +1083,7 @@ Response: `200`
           "cleanup_progress": false,
           "tool_preview_length": 40,
           "tool_progress_command": false,
-          "busy_input_mode": "interrupt",
+          "busy_input_mode": "steer",
           "followup_grace_seconds": 3
         },
         "effective": {
@@ -1096,7 +1096,7 @@ Response: `200`
           "cleanup_progress": false,
           "tool_preview_length": 40,
           "tool_progress_command": false,
-          "busy_input_mode": "interrupt",
+          "busy_input_mode": "steer",
           "followup_grace_seconds": 3
         }
       }
