@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v0.137.2. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v0.137.3. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -842,9 +842,10 @@ An account object:
 
 - `kind`: `chatgpt`, `api_key`, `subscription` or `unknown`.
 - `plan`: omitted when empty.
-- `windows`: rate-limit windows, or `[]`. For Codex, main windows use `id` `5h` for 300 minutes, `weekly` for 10080, otherwise `Nd`, `Nh` or `Nm` from the length, or `primary` / `secondary` when the length is missing; secondary per-model buckets use `<limit_id>:<window_id>` with `label` naming the bucket (its display name, else the limit id). A window with no length and `used_percent` 0 is left out. For Claude, `id` is the limit kind Claude names (`session`, `weekly_all`, `weekly_scoped`, and any later kind as sent), several windows may share an `id`, and there is no `duration_mins`; `label` is the model a scoped limit applies to, `severity` is Claude's level (`normal` or a warning level) and `is_active` is true for the limit Claude marks active. Each of `label`, `severity` and `is_active` is omitted when empty or false. `resets_at` is UTC, omitted when unknown. `duration_mins` is omitted when unknown.
+- `windows`: rate-limit windows, or `[]`. For Codex, main windows use `id` `5h` for 300 minutes, `weekly` for 10080, otherwise `Nd`, `Nh` or `Nm` from the length, or `primary` / `secondary` when the length is missing; secondary per-model buckets use `<limit_id>:<window_id>` with `label` naming the bucket (its display name, else the limit id). A window with no length and `used_percent` 0 is left out. For Claude, `id` is the limit kind Claude names (`session`, `weekly_all`, `weekly_scoped`, and any later kind as sent), several windows may share an `id`, and there is no `duration_mins`; `label` is the model a scoped limit applies to, `severity` is Claude's level (`normal` or a warning level) and `is_active` is true for the limit Claude marks active. For Grok, `id` is the billing period (`weekly`, `monthly`, `daily`, `hourly`, or derived from the cycle length) when Grok reports a usage percentage, plus `on_demand` when an on-demand cap is enabled or used. Each of `label`, `severity` and `is_active` is omitted when empty or false. `resets_at` is UTC, omitted when unknown. `duration_mins` is omitted when unknown.
+- `billing_period`: optional active cycle metadata (`id`, `starts_at`, `resets_at`, `duration_mins`, each omitted when unknown), omitted when the agent does not report one. Present for Grok when the CLI reports its billing period even if it omits a usage percentage (so `windows` stays `[]` without fabricating `0%`).
 - `credits`: omitted when the account has none. `balance` is the agent's own credit unit, not a currency, and is omitted when it is not a number. `has_credits` and `unlimited` are booleans.
-- `unavailable_reason`: `not_signed_in`, `api_key` or `not_supported`. Omitted when `kind` is `chatgpt` and nothing is wrong. This is why `windows` is empty.
+- `unavailable_reason`: `not_signed_in`, `api_key` or `not_supported`. Omitted when quota or billing-period data was read successfully. This is why `windows` (and `billing_period`) are absent.
 - `updated_at`: UTC time of the last successful read, omitted when there is none.
 
 ### GET /v1/agents/status
@@ -1733,7 +1734,7 @@ Events: none.
 ### GET /v1/sessions/{id}/agent-usage
 
 Auth: any key
-Effect: Returns the Codex, Grok, Claude, pi or dsh usage of one conversation, plus that agent's account quota when supported. Any other conversation answers with empty parts. Codex and Claude account data persist across restarts, wait only when no snapshot exists yet (up to 20 seconds for Codex, 30 seconds for Claude), and serve stale-while-revalidate afterwards while refreshing in the background (announcing `session.agent_usage` and `agents.account_usage`). pi reports session token/cost usage and dsh reports context occupancy; both return `account: null`.
+Effect: Returns the Codex, Grok, Claude, pi or dsh usage of one conversation, plus that agent's account quota when supported. Any other conversation answers with empty parts. Codex, Grok and Claude account data persist across restarts, wait only when no snapshot exists yet (up to 20 seconds for Codex and Grok, 30 seconds for Claude), and serve stale-while-revalidate afterwards while refreshing in the background (announcing `session.agent_usage` and `agents.account_usage`). pi reports session token/cost usage and dsh reports context occupancy; both return `account: null`.
 
 Path: `id` conversation id, `2026-10-14T12-02-00_` plus a UUID. An unknown id or a conversation that does not exist is `404`.
 
@@ -1780,8 +1781,9 @@ Response: `200`
 - `session` is `null` until the agent has reported usage. Totals are cumulative as the agent reports them. For a session attached from a terminal they include turns from before the attach. `turns` counts turns finished here for Codex, Claude and pi, and every turn of the session for Grok, because Grok numbers them itself.
 - `last_turn` is `null` until a turn has been counted. Its `total_tokens` is that turn's own total. Its `cost_usd` is `null` when that turn's estimate is unknown (the previous estimate was missed, or a thread or session attached from a terminal had usage but no earlier estimate).
 - `context` is `null` when no window is known. For Codex, `used_tokens` is the last request's total and `window_tokens` is the model window. For Grok, `used_tokens` is the last turn's input divided by the number of model calls in that turn (exact for one call, lower than the final call when there were several), and `window_tokens` is the context size of the model selected for the conversation, or the session's own figure. Grok's `context` is also `null` when that last turn made no model call. For Claude, `used_tokens` is the last request's input including cache reads and writes, and `window_tokens` is the context window Claude reports for the turn's model. For pi, `used_tokens` is the last assistant message's total input (including cache reads and writes) and `window_tokens` is the model's `contextWindow` from `get_available_models`. For dsh, `used_tokens` and `window_tokens` come from ACP `usage_update` notifications.
-- `account` is the account object described above. It is `null` for Codex until a read has succeeded. For Grok it is always present: `kind` is `subscription`, `windows` is `[]`, `unavailable_reason` is `not_supported`, and `plan` is the tier from the last Grok detection, omitted when empty. Grok sends no `credits` or `updated_at`.
+- `account` is the account object described above. It is `null` for Codex, Grok and Claude until a read has succeeded (also while disabled).
 - A Codex account with `kind` `api_key` has `unavailable_reason` `api_key` and `windows` `[]`. `kind` `unknown` uses `not_signed_in` when nobody is signed in, or `not_supported` for any other account type.
+- Grok reads its billing state from the local Grok CLI over ACP. A signed-in subscription has `kind` `subscription`, `plan` (such as `SuperGrok Heavy`), `billing_period` when the CLI reports its billing cycle, `windows` when a usage percentage or active on-demand cap is present, and optional `credits` for prepaid or on-demand allowance in Grok's own billing unit. When an older Grok CLI does not support billing, `windows` is `[]` and `unavailable_reason` is `not_supported`; when signed out, `kind` is `unknown` with `unavailable_reason` `not_signed_in`.
 - Claude's account is `null` until a read has succeeded (also while Claude is disabled). A subscription sign-in has `kind` `subscription` and `plan` (such as `max`); its `windows` are the plan limits, or `[]` with `unavailable_reason` `not_supported` when Claude reported none. An API key is `kind` `api_key` with `unavailable_reason` `api_key`. Signed out is `kind` `unknown` with `not_signed_in`; another sign-in (a cloud provider) is `unknown` with `not_supported`. `credits` is present only when Claude's extra usage is enabled: `has_credits` is true, `balance` is what is left of the monthly limit, or `null` when unknown, and `unlimited` is true when there is no monthly limit.
 
 Errors:
@@ -1846,7 +1848,7 @@ Events: `agents.account_usage` when a triggered background refresh settles.
 ### GET /v1/local-agents/{agent}/account-usage
 
 Auth: any key (admin for an agent that does not allow non-administrators)
-Effect: Returns the same account object as the conversation usage route, before a conversation exists. `codex` and `claude` persist their last successful snapshot across restarts, wait only when no snapshot exists yet (up to 20 seconds for Codex, 30 seconds for Claude), and serve stale-while-revalidate immediately afterwards while refreshing in the background (publishing `agents.account_usage` when done). `grok` does not start Grok; it answers from the last detection.
+Effect: Returns the same account object as the conversation usage route, before a conversation exists. `codex`, `grok` and `claude` persist their last successful snapshot across restarts, wait only when no snapshot exists yet (up to 20 seconds for Codex and Grok, 30 seconds for Claude), and serve stale-while-revalidate immediately afterwards while refreshing in the background (publishing `agents.account_usage` when done).
 
 Path: `agent` is an agent that supports `account_quota` (`codex`, `grok`, or `claude`).
 
@@ -1870,14 +1872,7 @@ Response: `200`
 null
 ```
 
-- Codex and Claude are `null` until a read has succeeded. The fields are the account object on `GET /v1/sessions/{id}/agent-usage`.
-- Grok is never `null`:
-
-```json
-{"kind": "subscription", "windows": [], "unavailable_reason": "not_supported"}
-```
-
-`plan` is added when the last Grok detection reported a tier.
+- Codex, Grok and Claude are `null` until a read has succeeded (also while disabled). The fields are the account object on `GET /v1/sessions/{id}/agent-usage`.
 
 Errors:
 
