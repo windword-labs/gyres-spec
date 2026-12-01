@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v0.136.1. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v0.137.0. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -12732,10 +12732,11 @@ Response: `200`
 - `version` is the desktop version that is running. An empty string means no fresh report.
 - `available_version` is the version already downloaded and ready to install. Omitted when there is none.
 - `ready` is true when that package can be installed. `downloading` is true while the desktop is still downloading it.
+- `received_bytes` and `total_bytes` are how much of the package has arrived and its size, while `downloading` is true and the size is known; omitted otherwise. They are as fresh as the desktop's last report (about every two seconds).
 - `automatic` is true when the desktop will install a ready update by itself.
 - `phase` is omitted while idle. `requested` means an install has been asked for. `waiting_steps` means a run or a memory review is still finishing. `waiting_persistence` means a run cannot be saved for a restart. `waiting_idle` means runs are going and will not be suspended. `restarting` means the desktop is restarting. Until the desktop has accepted an install request, `phase` stays `requested` even if the desktop has already moved on.
 - `error` is true when the last download or restart failed. There is no error message. While an install request is still waiting for the desktop, `error` is false.
-- A report older than 15 seconds is discarded. The body is then `supported`, `ready`, `downloading`, `automatic` and `error` all false, and `version` `""`, with `available_version` and `phase` omitted.
+- A report older than 15 seconds is discarded. The body is then `supported`, `ready`, `downloading`, `automatic` and `error` all false, and `version` `""`, with `available_version`, `received_bytes`, `total_bytes` and `phase` omitted.
 
 Errors: none.
 
