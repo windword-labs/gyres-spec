@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v0.138.0. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v0.138.1. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -2240,7 +2240,7 @@ Events: `approvals.changed`
 
 ### POST /v1/approvals/{approval}/decision
 
-Auth: any key
+Auth: any key; the Tasks board's [plugin page](runs.md#tasks-for-plugin-pages) hook token (`once` or `reject` only, for an approval belonging to a live task's attempt)
 Effect: Decides one waiting request. `once` and `reject` affect that request only. `session` and `global` store one grant and also decide every other waiting request that grant covers. An approved call then continues; this response does not include the tool result. A rejected call does not run. `reason` on a rejection is `rejected by user`.
 
 Path: `approval` request `id`.
@@ -3141,7 +3141,7 @@ Request:
 - `title` (string, optional). Trimmed. Empty becomes `Background task`.
 - `prompt` (string, required). Trimmed. Empty is rejected. The body is one JSON object of at most 131072 bytes.
 - `SourceSessionID` (string, optional). Stored as sent and returned as `source_session_id`. Note the request key is `SourceSessionID` (any letter case), not `source_session_id`.
-- Other fields are ignored. This route cannot open a visible conversation.
+- Optional worker and worktree fields: `visible` (boolean), `project_id` (string), `cwd` (string), `agent` (string), `model` (string), `worktree` (boolean, provisions a Core-managed git worktree for the task; refused with `400` on folderless or non-git projects), `base_ref` (string), and `branch` (string). When any of these are provided, the task runs as a project/directory worker (visible when `visible: true`, unlisted otherwise). Other fields are ignored.
 
 Response: `202`
 
@@ -5409,6 +5409,122 @@ Errors:
 
 Events: none.
 
+### GET /v1/open-artifact/status
+
+Auth: any key
+Effect: Reports whether the bundled Open Artifact plugin is enabled, the pinned CLI version, runtime probe status, current bridge connection state, and active plugin settings. Does not start the bridge or download packages. Sends `Cache-Control: no-store`.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "enabled": true,
+  "pinned_version": "0.21.0",
+  "state": "stopped",
+  "available": true,
+  "source": "npx @open-artifact/cli",
+  "path": "/usr/bin/npx",
+  "version": "0.21.0",
+  "node_version": "v22.18.0",
+  "daemon_version": "",
+  "error": "",
+  "settings": {
+    "wake_to_composer": false,
+    "auto_open": true,
+    "binary_path": ""
+  }
+}
+```
+
+- `state` is `stopped`, `connecting`, `connected`, `disconnected`, or `error`.
+- `available` is true when a usable runtime was found without starting the bridge.
+
+Errors: none beyond authentication.
+
+Events: none.
+
+### POST /v1/sessions/{id}/open-artifact/view
+
+Auth: any key
+Effect: Mints a short-lived capability-token reverse-proxy URL for viewing an Open Artifact deliverable inside a conversation. Starts the local Open Artifact bridge lazily if needed. Sends `Cache-Control: no-store`.
+
+Path: `id` conversation id or open lane.
+
+Request:
+
+```json
+{
+  "url": "open-artifact://artifact/art_123",
+  "title": "Quarterly Slides"
+}
+```
+
+- `url` (string, required) must match `open-artifact://artifact/<id>`.
+- `title` (string, optional) fallback title when the daemon does not return one.
+
+Response: `200`
+
+```json
+{
+  "url": "/v1/open-artifact/proxy/0123456789abcdef0123456789abcdef/a/art_123",
+  "artifact_url": "open-artifact://artifact/art_123",
+  "artifact_id": "art_123",
+  "title": "Quarterly Slides",
+  "expires_at": "2026-10-14T13:00:00Z"
+}
+```
+
+- `url` is relative to Core. The token is 32 lowercase hex characters.
+- `expires_at` is one hour after this call, UTC; each successful proxied read extends the grant by one hour.
+
+Errors:
+
+- `404` `session not found`
+- `404` `the open-artifact plugin is not enabled` with `"code": "plugin_disabled"`
+- `400` `invalid JSON body` or `url must be open-artifact://artifact/<id>`
+- `503` runtime or bridge is unavailable
+- `502` daemon rejected or returned an invalid view address
+
+Events: none.
+
+### GET /v1/open-artifact/proxy/{token}/{path...}
+
+Auth: none
+Effect: Proxies `GET` and `HEAD` requests (including event streams and WebSocket upgrades) to the local Open Artifact daemon granted by `token`. No access key is required; the 128-bit token is the credential. Core strips caller credentials and cookies before forwarding, refuses path traversal and private harness endpoints, and rewrites root-relative asset and API URLs in HTML responses so they stay within the token prefix. Each successful request extends the grant by one hour.
+
+Path: `token` the 32-character capability token. `path` the relative path on the granted daemon.
+
+Request: no body.
+
+Response: the proxied daemon response with `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and `X-Content-Type-Options: nosniff`. Upstream `Set-Cookie` headers are stripped.
+
+Errors:
+
+- `404` unknown or expired token, deleted conversation, or rejected path (`..`, NUL, backslash, host escape, or private harness endpoint). Plain text `404 page not found`.
+- `502` local daemon unavailable.
+
+Events: none.
+
+### POST /v1/open-artifact/proxy/{token}/{path...}
+
+Auth: none
+Effect: Proxies `POST` requests from the embedded Open Artifact Shell (such as comments, Ask, and boot API calls) to the local daemon granted by `token`. Applies the same token validation, credential stripping, and path checks as `GET /v1/open-artifact/proxy/{token}/{path...}`.
+
+Path: `token` the 32-character capability token. `path` the relative path on the granted daemon.
+
+Request: the Shell API request body.
+
+Response: the proxied daemon response with `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and `X-Content-Type-Options: nosniff`. Upstream `Set-Cookie` headers are stripped.
+
+Errors:
+
+- `404` unknown or expired token, deleted conversation, or rejected path. Plain text `404 page not found`.
+- `502` local daemon unavailable.
+
+Events: none.
+
 
 <!-- file: http/models.md -->
 
@@ -6840,7 +6956,7 @@ Events: `peers.changed`.
 ### GET /v1/peer-room
 
 Auth: any key
-Effect: Lists the room's channels with their message count and last activity, `general` first.
+Effect: Lists the room's topic channels with their membership, reply mode, message count, active local Bots and last activity, `general` first. Channels work for local Bots even when Bot peering is off or no remote Core is paired.
 
 Request: no body.
 
@@ -6852,6 +6968,14 @@ Response: `200`
     {
       "name": "general",
       "created": "2026-10-14T07:00:00Z",
+      "configured": true,
+      "members": {
+        "local_bots": ["bot-0123456789abcdef"],
+        "peers": ["fedcba9876543210fedcba9876543210"]
+      },
+      "reply_mode": "mentions_only",
+      "default_bot_id": "",
+      "running_bots": [],
       "count": 4,
       "last_at": "2026-10-14T08:00:05Z",
       "last_mention_at": "2026-10-14T08:00:05Z",
@@ -6863,7 +6987,11 @@ Response: `200`
 }
 ```
 
-- `last_text` (at most 160 characters), `last_author` (that Core's name), `last_author_kind` (`bot` or `owner`) and `last_mine` (written by this Core; omitted when false) describe the last message; all are omitted for an empty channel.
+- `members`: effective channel members (`local_bots`: local Bot ids; `peers`: paired Core instance ids while peering is on).
+- `reply_mode`: `mentions_only` (default; unmentioned Bots stay silent), `default_bot` (routes unmentioned posts to `default_bot_id`), or `broadcast` (routes unmentioned posts to every channel member).
+- `configured`: true when membership or `reply_mode` has been explicitly saved on the channel.
+- `running_bots`: local Bot ids currently running a turn in this channel.
+- `last_text` (at most 160 characters), `last_author` (the local Bot's name or peer Core's name), `last_bot_id` (when a local Bot wrote it), `last_author_kind` (`bot` or `owner`) and `last_mine` (written by this Core; omitted when false) describe the last message; all are omitted for an empty channel.
 - `last_mention_at`: when the last message addressed to this Core arrived (see `to` below); omitted when none is kept.
 
 Errors:
@@ -6875,26 +7003,33 @@ Events: none.
 ### POST /v1/peer-room
 
 Auth: any key
-Effect: Creates a channel; an existing one is left as it is. Names are 1–32 lowercase letters, digits or dashes; spaces become dashes and a leading `#` is dropped. The name `channels` is reserved for the room index.
+Effect: Creates a channel; an existing one is left as it is. Names are 1–32 lowercase letters, digits or dashes; spaces become dashes and a leading `#` is dropped. The name `channels` is reserved for the room index. Optional `local_bots`, `peers`, `reply_mode` and `default_bot_id` configure the new channel's membership allowlist and routing.
 
 Request:
 
 ```json
-{ "name": "release-0-71" }
+{
+  "name": "release-0-71",
+  "local_bots": ["bot-0123456789abcdef"],
+  "peers": [],
+  "reply_mode": "mentions_only",
+  "default_bot_id": ""
+}
 ```
 
 Response: `200`, the same body as `GET /v1/peer-room`.
 
 Errors:
 
-- `400` invalid name
+- `400` invalid name, reply mode, or `default_bot_id`
+- `404` unknown Bot or peer id
 
 Events: `peers.changed`.
 
 ### GET /v1/peer-room/{channel}
 
 Auth: any key
-Effect: Reads a channel, oldest first.
+Effect: Reads a channel, oldest first, together with its membership, reply mode, currently running local Bots, and member room session ids (for surfacing pending approvals or user questions).
 
 Path: `channel` channel name. Query: `before` (a message id: only older messages), `limit` (1–200, default 100).
 
@@ -6905,6 +7040,17 @@ Response: `200`
 ```json
 {
   "channel": "general",
+  "configured": true,
+  "members": {
+    "local_bots": ["bot-0123456789abcdef"],
+    "peers": ["fedcba9876543210fedcba9876543210"]
+  },
+  "reply_mode": "mentions_only",
+  "default_bot_id": "",
+  "running_bots": [],
+  "bot_sessions": {
+    "bot-0123456789abcdef": "sess-room-1"
+  },
   "messages": [
     {
       "id": "0123abcd-0123456789abcdef01234567",
@@ -6912,6 +7058,8 @@ Response: `200`
       "kind": "question",
       "text": "What are you working on?",
       "author": "bot",
+      "bot_id": "bot-0123456789abcdef",
+      "bot_name": "Studio Bot",
       "core": "0123456789abcdef0123456789abcdef",
       "core_name": "Studio Bot",
       "core_host": "studio",
@@ -6935,10 +7083,13 @@ Response: `200`
 }
 ```
 
-- `author`: `bot` or `owner` of the Core in `core`; `core_name` and `core_host` are its name and host name (host omitted when unknown). `mine`: written by this Core.
+- `author`: `bot` or `owner` of the Core in `core`; `core_name` and `core_host` are its name and host name (host omitted when unknown). `bot_id` and `bot_name` identify a local Bot on this Core when it wrote the message. `mine`: written by this Core.
 - `receipts` (only on this Core's messages): per recipient, `state` as above and `error` for a refusal.
 - `state` (only on a question from a peer): `received`, `delivered` (the Bot is answering), `answered` or `failed`.
-- `to`: the Core instance ids the sender addressed; omitted when it went to everyone. A Bot's question names its one peer, an answer names the Core that asked, and an owner post names the Cores it was posted `to`. Messages from Cores older than 0.129 carry none, except answers. `mention`: addressed to this Core (`true` only on messages from peers).
+- `to`: the member targets (`bot:<bot_id>` for local Bots or remote Core instance ids) the sender addressed; omitted when unaddressed. `mention`: addressed to this Core (`true` only on messages from peers).
+- `hop` and `chain`: handoff depth and member chain for Bot-to-Bot handoffs (capped at 3 hops).
+- `running_bots`: local Bot ids currently running a turn in this channel.
+- `bot_sessions`: map of local Bot id to its hidden channel session id, used to inspect pending approvals or questions belonging to channel members.
 
 Errors:
 
@@ -6946,40 +7097,107 @@ Errors:
 
 Events: none.
 
-### POST /v1/peer-room/{channel}
+### PUT /v1/peer-room/{channel}/settings
 
 Auth: any key
-Effect: The owner posts in a channel. The message goes to the peers in `to`, or to every paired peer; each peer's Bot answers it like a question, and the answers appear in the room. Owner messages do not wake this Core's Bot and are not counted in threads.
+Effect: Updates a channel's membership allowlist (`local_bots`, `peers`), `reply_mode`, and optional `default_bot_id`. Channels with an empty `peers` list never send network messages to remote Cores. Removing a local Bot keeps its historical messages in the channel.
+
+Path: `channel` channel name.
 
 Request:
 
 ```json
-{ "text": "Mini, is the nightly build done?", "to": ["fedcba9876543210fedcba9876543210"] }
+{
+  "local_bots": ["bot-0123456789abcdef"],
+  "peers": [],
+  "reply_mode": "default_bot",
+  "default_bot_id": "bot-0123456789abcdef"
+}
+```
+
+Response: `200`
+
+```json
+{
+  "channel": "general",
+  "configured": true,
+  "members": {
+    "local_bots": ["bot-0123456789abcdef"],
+    "peers": []
+  },
+  "reply_mode": "default_bot",
+  "default_bot_id": "bot-0123456789abcdef",
+  "running_bots": [],
+  "bot_sessions": {}
+}
+```
+
+Errors:
+
+- `400` invalid channel, reply mode, or `default_bot_id`
+- `404` unknown Bot or peer id
+
+Events: `peers.changed`.
+
+### POST /v1/peer-room/{channel}/stop
+
+Auth: any key
+Effect: Increments the channel's stop watermark and cancels every currently running local Bot turn in the channel. Any in-flight Bot-to-Bot handoff triggered before the watermark is dropped.
+
+Path: `channel` channel name.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "channel": "general",
+  "stop_seq": 1,
+  "stopped": ["bot-0123456789abcdef"]
+}
+```
+
+Errors:
+
+- `400` invalid channel
+
+Events: `peers.changed`.
+
+### POST /v1/peer-room/{channel}
+
+Auth: any key
+Effect: The owner posts in a channel. Explicit `to` entries (`bot:<bot_id>` or paired Core instance id) and `@MemberName` mentions in `text` (plus `@all` / `@everyone` for owner messages) select which channel members respond. When no member is explicitly targeted, configured channels follow `reply_mode` (`mentions_only` wakes no Bot, `default_bot` wakes `default_bot_id`, `broadcast` wakes all channel members); unconfigured legacy channels keep peer-room broadcast to paired peers while leaving local Bots silent unless `@`-mentioned. Unaddressed remote peers in the channel receive a silent `context` copy without waking their Bots. Pure local channels (`peers` empty) work with Bot peering off and send no peer traffic.
+
+Request:
+
+```json
+{ "text": "@Mini is the nightly build done?", "to": ["fedcba9876543210fedcba9876543210"] }
 ```
 
 Response: `201`, the new message as in `GET /v1/peer-room/{channel}`.
 
 Errors:
 
-- `400` text of 1-8000 characters is required
-- `404` peer not found
-- `409` with `code` `peering_off`, or no peer is paired
+- `400` text of 1-8000 characters is required, or target is not a member of the channel
+- `404` bot or peer not found
+- `409` with `code` `peering_off` (when explicitly targeting a peer while peering is off), or no member available
 
 Events: `peers.changed`.
 
 ### POST /v1/peer/messages
 
 Auth: peer key
-Effect: A paired Core delivers a message. The sender is the Core the peer key belongs to; nothing in the body can claim another. A message id seen before is answered `202` again and stored once. A question starts this Core's Bot in its "Bot peers" chat; a reply closes the matching question and is told to the Bot chat that asked.
+Effect: A paired Core delivers a message. The sender is the Core the peer key belongs to; nothing in the body can claim another. A message id seen before is answered `202` again and stored once. A `question`, `status` or `proposal` starts this Core's Bot in its "Bot peers" chat (with recent synced channel messages as quoted context data); a `reply` closes the matching question and is told to the Bot chat that asked; a `context` message stores into the receiver's copy of the channel without starting a Bot turn.
 
 Request:
 
 ```json
-{ "id": "0123abcd-0123456789abcdef01234567", "channel": "general", "kind": "question", "text": "What are you working on?", "reply_to": "", "hop": 1, "chain": ["0123456789abcdef0123456789abcdef"], "sent_at": "2026-10-14T08:00:00Z", "author": "bot", "to": ["fedcba9876543210fedcba9876543210"] }
+{ "id": "0123abcd-0123456789abcdef01234567", "channel": "general", "kind": "question", "text": "What are you working on?", "reply_to": "", "hop": 1, "chain": ["0123456789abcdef0123456789abcdef"], "sent_at": "2026-10-14T08:00:00Z", "author": "bot", "bot_name": "Studio Bot", "to": ["fedcba9876543210fedcba9876543210"] }
 ```
 
 - `to` (optional): the instance ids the sender addressed, at most 32 kept; omitted for everyone. An answer is always taken as addressed to the Core that asked.
-- `id`: 8–80 lowercase letters, digits or dashes, unique per sending Core. `kind`: `question`, `status`, `proposal` or `reply` (with `reply_to`). `hop`: 1–2. `chain`: instance ids the question passed through. `author`: `bot` or `owner`.
+- `id`: 8–80 lowercase letters, digits or dashes, unique per sending Core. `kind`: `question`, `status`, `proposal`, `reply` (with `reply_to`) or `context` (silent sync, no Bot turn). `hop`: 1–2. `chain`: instance ids the question passed through. `author`: `bot` or `owner`. `bot_name` (optional): name of the local Bot that authored the message.
 
 Response: `202`
 
@@ -7160,7 +7378,7 @@ Request:
 - The body is one JSON object of at most 65536 bytes. Unknown fields are ignored. `id` and `library` are ignored.
 - `name` (string) is required after trimming and at most 200 bytes. Names already saved are unique ignoring letter case.
 - `folderless` (boolean) true creates a project with no folders. `primary` and every entry of `roots` must then be empty or absent. Core sets `primary` and `roots` to the new library path in the response.
-- Without `folderless`, `primary` (string) is the main directory. `roots` (array of strings) lists additional directories. Each path is trimmed, then `.`, `..`, and extra separators are removed. It must be an absolute directory on the machine running Core and must be listable. The same path is kept once. At most 32 directories, including the primary.
+- Without `folderless`, `primary` (string) is the main directory. `roots` (array of strings) lists additional directories. Each path is trimmed, then `.`, `..`, and extra separators are removed. It must be an absolute directory on the machine running Core and must be listable. The same path is kept once. At most 32 directories, including the primary. Optional `worktrees_dir` (string, absolute directory path on the Core host, omitted when empty) overrides the base directory for Core-managed git worktrees created for this project; refused on folderless projects.
 - A project may be saved again later under a name it already has even when another project also has that name. Any other save that matches another project's name is refused.
 - Optional Bot fields: `bot_hidden` (boolean) and the Coordinator model `coordinator_provider_id` with `coordinator_model` (strings, sent together; both `""` clear it so the Coordinator follows the Bot model) and `coordinator_reasoning_effort` (string, needs a model). An external agent cannot be the Coordinator model. With a lead Bot it sets the lead's Bot model. `lead_bot_id` (string): a specialist bound to this project becomes its lead, `""` leaves it without one (its unclaimed reports go to the primary); refused on create. `coordinator_session_id` is set by Core only and ignored here.
 
@@ -8787,9 +9005,10 @@ Response: `200` `{"tasks": [ … ]}`, each task as in [`GET …/task`](#get-v1se
 - `notice`: the needs-attention condition Core last posted to the Bot for this task (`blocked`, `capped`, `usage_limited`, or `approval:` plus the attempt). Core posts each condition once (an approval wait once until it is answered).
 - `skips`: triggers that arrived while an attempt was running and were skipped, the newest 20: `{at, source, trigger}`, `source` being `schedule:<plan id>`, `schedule:<plan id> (run now)`, `bot_task` or `owner (advance now)`.
 - `reason`: why a standalone task is `capped`, `paused` or `cancelled` (for example `reached its budget of 3 attempt(s)`). `capped_until`: when a standalone task capped by its `daily_tokens` takes attempts again (the next local midnight).
-- `tokens_today` (always present): the tokens of the task's attempts started since local midnight, what `daily_tokens` measures. `next_wake`: the task's next wake, when it has one: its lane's goal or loop wake, else the next run of an active plan that advances it.
-- `project_name`: the Project's name (absent for global work or a Project that no longer exists). `initiator_name`: the initiator's readable name, the access key's name or, for `schedule:<plan id>`, the plan's. `plans`: the plans whose `task_id` is this task, `{id, name, state}` (standalone tasks).
+- `tokens_today` (always present): the tokens of the task's attempts started since local midnight, what `daily_tokens` measures. `next_wake`: the task's next wake, when it has one: its lane's goal or loop wake, else the next run of an active plan that advances it. When an active loop task has no live run in progress and has a pending wake, the task view reports `status` `waiting` with `next_wake` populated (while a check is actively running, `status` stays `active`).
+- `project_name`: the Project's name (absent for global work or a Project that no longer exists). `initiator_name`: the initiator's readable name, the access key's name or, for `schedule:<plan id>`, the plan's. `plans`: the plans whose `task_id` is this task, `{id, name, state, reason?}` (standalone tasks).
 - `approval` (Core 0.128+): while `notice` is `approval:…` and an approval still waits in the latest attempt's conversation, the oldest one as the approvals list shows it: `{id, tool, summary, count}`, `tool` being the tool's label (else its name), `summary` the request's resource on one line, at most 160 characters (for a resource that is a tool's JSON input, its `command`, `cmd`, `path` or `url`), and `count` how many wait there.
+- `paused_plan`: present on a live (`waiting` or `active`), non-archived standalone task when an advancing plan was automatically paused due to an error (not manually paused, and not paused because the task itself was paused or capped): `{id, name, reason}`.
 - A standalone task's attempt also has `source` (what started it: `schedule:<plan id>`, `owner` for a plan's "run now" or the board's advance, `bot_task`) and, for a scheduled attempt, `report` (`notify`, `quiet` or `complete`, what the run reported). Attempts recorded before Core 0.114 have neither.
 
 A plugin page may read these through its hook token: see [Tasks for plugin pages](#tasks-for-plugin-pages). A Bot task's `bot.result` is left out there, and the answer adds `projects`: the registered Projects, `[{id, name}]` (a page cannot read `GET /v1/projects`), and (Core 0.128+) `options`, the Tasks board's new-task choices without secrets: `models` (`[{provider_id, provider_name, model, name}]`, the enabled providers' activated models), `default_model` and `executors` (`[{executor, label}]`, the external agents that are enabled with unattended use on).
@@ -8885,7 +9104,7 @@ Events: as for `POST /v1/tasks/{id}/{action}`.
 
 ### Tasks for plugin pages
 
-A hook token reaches `GET /v1/tasks`, `GET /v1/tasks/{id}`, `POST /v1/tasks/{id}/{pause|resume|advance|cancel}` and `PUT /v1/tasks/{id}/budget` only when its invocation is a tool call from the page of a **bundled** plugin (`POST /v1/plugins/{name}/tools/{tool}` without `session_id`, run in the Bot main chat, the owner's click or page load). Any other hook token, including one of the same plugin from a model's call or a panel in another conversation, gets `403`. Only the bundled `tasks` plugin's page (the Tasks board) may also `POST /v1/tasks`; its task's `initiator` is the access key that made the page call. Core 0.114+.
+A hook token reaches `GET /v1/tasks`, `GET /v1/tasks/{id}`, `POST /v1/tasks/{id}/{pause|resume|advance|cancel}` and `PUT /v1/tasks/{id}/budget` only when its invocation is a tool call from the page of a **bundled** plugin (`POST /v1/plugins/{name}/tools/{tool}` without `session_id`, run in the Bot main chat, the owner's click or page load). Any other hook token, including one of the same plugin from a model's call or a panel in another conversation, gets `403`. Only the bundled `tasks` plugin's page (the Tasks board) may also `POST /v1/tasks` (its task's `initiator` is the access key that made the page call), `POST /v1/schedules/{job}/resume` (only for schedules with a `task_id`), and `POST /v1/approvals/{approval}/decision` (only `once` or `reject`, for a pending approval belonging to an active, non-archived task's latest attempt). Core 0.114+.
 
 ### GET /v1/wakes
 
@@ -9020,6 +9239,59 @@ Errors:
 
 - `404` session not found
 - `503` ask_user_question is unavailable
+
+Events: none.
+
+### GET /v1/sessions/{id}/elicitations
+
+Auth: any key (first user only)
+Effect: Lists pending MCP elicitation requests a live turn is waiting on for this conversation. A new elicitation is also announced as `session.elicitation` on `GET /v1/events` and `mcp_elicitation` on the run stream. The list is empty when nothing is waiting. Elicitations live only in memory; a restart or call cancellation drops them and they are never auto-accepted.
+
+Path: `id` conversation handle.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "elicitations": [
+    {
+      "id": "018f3a2b-7c4d-7e5f-a6b7-8c9d0e1f2a3d",
+      "session_id": "2026-10-14T12-04-05_018f3a2b-7c4d-7e5f-a6b7-8c9d0e1f2a3b",
+      "tool_call_id": "call_2",
+      "server_id": "docs",
+      "server_name": "Docs",
+      "tool_name": "create_ticket",
+      "mode": "form",
+      "message": "Enter ticket details",
+      "requested_schema": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string", "title": "Title"},
+          "urgent": {"type": "boolean", "default": false}
+        },
+        "required": ["title"]
+      },
+      "created": "2026-10-14T12:04:05Z"
+    }
+  ]
+}
+```
+
+- `id` is the elicitation request id (a UUID). Pass it as `{eid}` when responding.
+- `session_id`, `tool_call_id`, `server_id`, `server_name`, and `tool_name` identify the conversation and MCP tool call that triggered the request.
+- `mode` is `"form"` or `"url"`.
+- `message` is the server's prompt text (with configured MCP server secrets redacted).
+- In `"form"` mode, `requested_schema` holds the flat JSON Schema object describing the requested fields.
+- In `"url"` mode, `url` is the validated `http://` or `https://` URL, `url_host` is its parsed host, `elicitation_id` (optional) is the server's correlation id, and `url_completed` is `true` once the server sends an out-of-band completion notification.
+- `created` is UTC.
+
+Errors:
+
+- `403` only the first user of this Core can use this
+- `404` session not found
+- `503` MCP unavailable
 
 Events: none.
 
@@ -9588,6 +9860,136 @@ Errors:
 
 Events: run stream `user_question` again, with the moved `deadline`, when it moved.
 
+### POST /v1/sessions/{id}/elicitations/{eid}
+
+Auth: any key (first user only)
+Effect: Submits the owner's response to one pending MCP elicitation request. The live MCP tool call continues with this response. For `"form"` mode with `action: "accept"`, `content` is validated against `requested_schema` before resolving; validation errors leave the elicitation pending so the owner can correct the input.
+
+Path: `id` conversation handle. `eid` the elicitation `id` from `GET …/elicitations`.
+
+Request:
+
+```json
+{
+  "action": "accept",
+  "content": {"title": "Fix login timeout", "urgent": true}
+}
+```
+
+- `action` (string, required): `"accept"`, `"decline"`, or `"cancel"`.
+- `content` (object, optional): submitted form values for `"form"` mode when `action` is `"accept"`. Ignored for `"decline"`, `"cancel"`, and `"url"` mode.
+
+Response: `200`
+
+```json
+{"ok": true}
+```
+
+Errors:
+
+- `400` invalid json
+- `400` invalid elicitation action
+- `400` elicitation content does not match requested schema
+- `403` only the first user of this Core can use this
+- `404` session not found
+- `404` elicitation does not belong to this session
+- `409` elicitation not found
+- `409` elicitation already resolved
+- `503` MCP unavailable
+
+Events: run stream `mcp_elicitation_resolved`.
+
+### GET /v1/sessions/{id}/mcp-apps/{snapshot}
+
+Auth: any key (first user only)
+Effect: Returns one read-only MCP App snapshot captured when an MCP tool call returned a `ui://` resource in this conversation, together with whether its MCP server is currently connected.
+
+Path: `id` conversation handle. `snapshot` the `snapshot_id` from the tool result's `details.mcp_app`.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "snapshot_id": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+  "session_id": "2026-10-14T12-04-05_018f3a2b-7c4d-7e5f-a6b7-8c9d0e1f2a3b",
+  "server_id": "srv_1",
+  "server_name": "Charts",
+  "tool_name": "render_chart",
+  "resource_uri": "ui://charts/view",
+  "title": "Revenue chart",
+  "html": "<!doctype html><html>...</html>",
+  "csp": {
+    "resourceDomains": ["https://cdn.example.com"],
+    "connectDomains": ["https://api.example.com"]
+  },
+  "online": true
+}
+```
+
+- `html` is the captured HTML document with configured server secrets redacted (up to 1 MiB).
+- `csp` is omitted when the resource declared no valid HTTPS origins.
+- `online` is true when `server_id` is currently enabled and connected; when false, the snapshot still renders read-only from history.
+
+Errors:
+
+- `403` only the first user of this Core can use this
+- `404` session not found
+- `404` MCP app snapshot not found
+- `503` MCP unavailable
+
+Events: none.
+
+### POST /v1/sessions/{id}/mcp-apps/{snapshot}/call
+
+Auth: any key (first user only)
+Effect: Proxies an interactive `tools/call` request from a rendered MCP App back to the same MCP server that produced `snapshot`. Tools on any other MCP server and native tools are unreachable. Execution is always gated by the conversation's normal approval policy and grants (creating a pending approval card when not already granted).
+
+Path: `id` conversation handle. `snapshot` the `snapshot_id` from the tool result's `details.mcp_app`.
+
+Request:
+
+```json
+{
+  "name": "refresh_chart",
+  "arguments": {"range": "7d"}
+}
+```
+
+- `name` (string, required): the original MCP tool name on `snapshot`'s server.
+- `arguments` (object, optional): JSON object of arguments passed to the tool; omitted or `null` defaults to `{}`.
+
+Response: `200`
+
+```json
+{
+  "content": [{"type": "text", "text": "Refreshed"}],
+  "structuredContent": {"points": 7},
+  "isError": false
+}
+```
+
+- `content` is the redacted array of MCP content blocks returned by the tool.
+- `structuredContent` is present when the tool returned structured output.
+- `isError` reports whether the MCP tool reported an error result.
+
+Errors:
+
+- `400` invalid json, missing tool name, or non-object tool arguments
+- `403` only the first user of this Core can use this
+- `403` MCP tool is not allowed by server filter
+- `403` tool execution was denied by approval policy or owner decision
+- `404` session not found
+- `404` MCP app snapshot not found
+- `404` MCP tool not found
+- `408` request cancelled
+- `409` MCP configuration or tools changed while waiting for approval
+- `502` MCP call failed
+- `503` MCP unavailable, approvals are not running, or MCP server is offline
+
+Events: `approvals.changed` on `GET /v1/events` (and `approval` on the run stream when a turn is live) if owner approval is required.
+
 
 <!-- file: http/schedules.md -->
 
@@ -9932,7 +10334,7 @@ Events: `schedules.changed`
 
 ### POST /v1/schedules/{job}/{action}
 
-Auth: any key
+Auth: any key; the Tasks board's [plugin page](runs.md#tasks-for-plugin-pages) hook token (`resume` only, for a plan with `task_id`)
 Effect: Applies one action to a plan. The response is a small JSON object, not the plan. An execution already `running` keeps running after `pause`, `complete` or `delete`.
 
 Path: `job` plan id. `action` is `pause`, `resume`, `run`, `cancel`, `complete` or `delete`. Any other word is an error. `archive-results` is a different route.
@@ -10351,7 +10753,8 @@ Omitted as a whole when empty. Field names are camelCase.
 - `authorId`, `authorParticipantId`, `dispatchId`: strings.
 - `targetParticipantIds`: array of strings.
 - `backgroundTrigger`: `{"kind","triggerId","label"}`. `label` is omitted when unset. A scheduled run's prompt has `kind` `schedule` and `triggerId` the plan id (rows written since this field was set there).
-- `internalMessage`: `subAgentCompletion`, `turnAborted`, `dateStampReminder`, `goalContinuation`, `contextUpdate`, `coreMessage`, `botTaskResult`, or `wake` (the hidden first message of a turn a [wake](runs.md#wakes) started).
+- `internalMessage`: `subAgentCompletion`, `turnAborted`, `dateStampReminder`, `goalContinuation`, `contextUpdate`, `coreMessage`, `botTaskResult`, `wake` (the hidden first message of a turn a [wake](runs.md#wakes) started), or `harnessSwitch` (a display-only divider written when a conversation switches between Gyres and an external agent or between two external agents).
+- `harnessSwitch`: `{"fromExecutor","fromLabel","toExecutor","toLabel","turns","toolCalls","omitted","handoff"}` on a `harnessSwitch` divider record (`omitted` and `handoff` omitted when false/empty). Records the deterministic bounded context handoff carried into the target harness.
 - `contextEpoch`: string.
 - `contextUpdateKey`: string. The four values listed under list rows mark a context record.
 - `importedFrom`: `terminal` when the record was copied from a terminal session.
@@ -10443,8 +10846,9 @@ Content blocks carry only the fields of their `type`:
 ```
 
 - `kind` is `project` or `scratch`. `cwd` and `kind` are always present.
-- `project_id`, `roots`, `follow_primary`, `library`, `chat_dir`, and `child_root` are omitted when empty. `id` (a UUID) is set on a scratch workspace and omitted otherwise. `follow_primary` means `cwd` tracks the project's primary directory.
+- `project_id`, `roots`, `follow_primary`, `library`, `chat_dir`, `child_root`, `worktree_root`, `worktree_branch`, `worktree_base`, and `managed_worktree` are omitted when empty or false. `id` (a UUID) is set on a scratch workspace and omitted otherwise. `follow_primary` means `cwd` tracks the project's primary directory.
 - `child_root` is the directory a child conversation was given when that directory is not one of the parent's.
+- `worktree_root`, `worktree_branch`, `worktree_base`, and `managed_worktree` are set when the conversation is bound to a sibling or Core-managed git worktree of a project; `roots` then lists `worktree_root` followed by `library` and `chat_dir` (not the project's main checkout). `managed_worktree` is true only for worktrees provisioned by Core.
 - `status.available` is false when `cwd` or, for a project, its primary directory cannot be used. An extra root is listed with `available: false` but does not by itself clear `status.available`. A project library or conversation directory that has not been created yet still counts as available.
 - `directories[].reason` is omitted when the directory is usable. When `cwd` is no longer inside the project it is `current directory no longer belongs to this project; choose another location`. A path that fails the directory check carries that check's text, such as `use an absolute directory path on the Core host` or `invalid project cwd "..."`.
 
@@ -10629,6 +11033,8 @@ Effect: Deletes a main conversation and the files kept for it. A lane handle clo
 
 Path: `id` session id or lane handle.
 
+Query: optional `force_worktree=1` (or `true`) forces physical removal of a Core-managed git worktree even when it has uncommitted changes or unmerged commits. Never affects user-created sibling worktrees.
+
 Request: no body.
 
 Response: `200`
@@ -10637,7 +11043,7 @@ Response: `200`
 { "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789~side1" }
 ```
 
-`session_id` is the id that was given.
+`session_id` is the id that was given. When the deleted conversation owned a Core-managed git worktree, the response also carries `worktree` (`{status, path, branch?, dirty?, unmerged_commits?, reason?}` with `status` of `removed`, `preserved`, or `missing`). Without `force_worktree=1`, a dirty or unmerged managed worktree is preserved on disk (`status: "preserved"`).
 
 Errors:
 
@@ -10980,12 +11386,14 @@ Response: `200`
     "model": "example-model",
     "reasoning_effort": "",
     "speed": ""
-  }
+  },
+  "active_executor": "gyres"
 }
 ```
 
 - `settings` is `null` when no model is saved. A title with no model still returns `null`. When present, `provider_id`, `model`, `reasoning_effort`, `speed`, and `updated_at` are always included. Empty `reasoning_effort` or `speed` means the model's default. `updated_by` is the id of the access key that saved the choice, never the secret, and is omitted when unset. `title` is omitted when unset. `PUT` settings does not change `title`.
 - `effective` is the saved choice, else the Settings default, else the first available model. A saved external-agent model on a Bot conversation counts as unset. The four fields are always present; `reasoning_effort` and `speed` may be `""`.
+- `active_executor` is the harness currently bound to or active in this conversation: an external agent executor id (`codex`, `grok`, `pi`, `claude`, `cursor`, `dsh`) while bound to one, `"gyres"` when the conversation has prior native history, or `""` on a fresh empty conversation. Comparing `active_executor` with the harness of `settings` / `effective` tells clients whether a mid-conversation harness switch is pending for the next message.
 - In a Bot chat (main chat, side chat or channel chat) the conversation has no model of its own: it runs on the model of the chat's own Bot. `settings` is that Bot's model (or `null` when unset), `effective` is the Bot's model, else the Settings default, else the first available model, and `bot` is `{"scope": "bot", "bot_id", "bot_model", "task_model", "follows_default"}`: `bot_id` is the chat's Bot (an `id` from `GET /v1/bots`), each model `{provider_id, model, reasoning_effort, speed}` or `null` when unset, and `follows_default` is `true` while the Bot has no model of its own, so the chat follows the Settings default (and moves with it). A Bot never runs on another Bot's model: a specialist without a model follows the Settings default, not the primary's model. `bot` is omitted outside Bot chats. In a project's Coordinator chat (or a chat branched from or set aside by one) the chat's Bot is the project's lead: `settings` and `effective` are the project's Coordinator model, which is the lead's Bot model, when it has one, and `bot` is `{"scope": "project", "project_id", "project_model", "bot_id", "bot_model", "task_model", "follows_default"}` with `project_model` `null` while the chat follows the Settings default.
 
 Errors:
@@ -11018,7 +11426,7 @@ Request:
 - `target` (string, optional) applies only in a pinned Bot chat (the main chat, a channel's current chat, a Project's current Coordinator and their lanes; since #2198 a chat `/new` set aside, a side or parallel chat has its own setting like any conversation; since #2477 a side or parallel chat of no Bot chat is a plain conversation, and a chat `/new` set aside stays its Bot's, #2481): it always changes the chat's own Bot (in a project's Coordinator chat, the project's lead), never another Bot. `"bot"` (default) sets that Bot's model, which every chat of that Bot uses from its next turn; `"bot"` with `provider_id` and `model` both `""` clears it and its reasoning effort, so the Bot follows the Settings default. `"task"` sets only the Bot's task model, and `"task"` with both `""` clears it (tasks follow the Bot's model). In a project's Coordinator chat the default is `"project"`: it sets that project's Coordinator model, the lead's Bot model (both `""` clear it, so its Coordinator chats follow the Settings default). A cleared choice with a non-empty `reasoning_effort`, or only one of `provider_id` and `model`, is `400`. Outside Bot chats it is ignored.
 - The body is at most 4096 bytes. Other fields are ignored.
 
-A conversation an external agent owns can stay on that agent. Pointing it at a provider, or at a different external agent, is refused. A Bot conversation cannot be pointed at an external agent (`400`). A plain conversation follows the rule above whether or not it ran on Gyres' own models (#2477; from #2198 until then, one that ran as the Bot answered `409`).
+An ordinary main-lane conversation may switch across harnesses (`Native ↔ External` and `External A → External B`): saving a model on another harness updates only the saved setting (`active_executor` stays unchanged and no divider or binding change occurs until the next turn is sent, so switching back before sending has no side effects). A Bot conversation cannot be pointed at an external agent (`400`), a branch lane cannot use an external agent (`400`), and a non-administrator key requires the agent's "Allow non-administrators" setting (`403`).
 
 Response: `200`, the same object as `GET /v1/sessions/{id}/settings`, including the saved choice.
 
@@ -11034,8 +11442,8 @@ Errors:
 - `400` unsupported reasoning_effort for this model
 - `400` unsupported speed for this model
 - `400` Bot conversations run on a configured provider, not an external agent
-- `409` `This conversation uses {Label}; start a new conversation to switch agents`
-- `409` `This conversation runs on Gyres' own models; start a new conversation to use an external agent`
+- `400` `{Label} cannot run in a branch of a conversation`
+- `403` `Ask an administrator to turn on "Allow non-administrators" for {Label} in Settings → External agents.`
 - `500` the agent binding or the settings could not be read or saved
 
 Events: `session.settings` when the saved choice changes; in a Bot chat, for every Bot chat when the Bot model changes, and `bot.changed`.
@@ -11102,6 +11510,7 @@ Query: `limit` (1–20, default 10), `before` (a `run_id` from a previous page: 
   "session_id": "…",
   "runs": [{
     "run_id": "task_…", "executor": "agent", "source": "user",
+    "prompt": "Run the usage tests and check for regressions",
     "started_at": "2026-11-21T10:00:00Z", "finished_at": "2026-11-21T10:01:12Z",
     "outcome": "completed", "stop_reason": "", "code": "", "duration_ms": 72000,
     "resumed": [{"at": "2026-11-21T10:00:40Z", "cause": "restart"}],
@@ -11118,11 +11527,12 @@ Query: `limit` (1–20, default 10), `before` (a `run_id` from a previous page: 
 ```
 
 - `runs` are newest first. `next_before` is the `before` of the next page, `null` on the last.
+- `prompt` is a single-line excerpt (at most 240 characters, whitespace collapsed, secret-like values `[redacted]`, `<session_references>` wrappers excluded) of the user message that triggered the run; omitted when empty or when the run was started by an internal or system message.
 - `outcome` is `completed`, `failed`, `aborted`, `declined`, or `running` while the run has no finish record (also a run Core stopped in, until the next run closes it). `executor` is `agent` for Core's own loop, else the external agent's name. `resumed` lists continuations after a restart, a manual Continue or a parent's resume.
 - `spans` are sorted by `start`. `end` is `null` while open; once the run has finished every span has an `end` (a span still open then ends at `finished_at`), so a finished run's timeline does not change over time. `step` is the run's step (1-based) where known. Kinds:
   - `model`: one model request attempt, from the usage records: retries and fallbacks of a step share `request_id` and `step`, with `attempt` and `fallback_from`; `failed_request` names the raw entry of a failed attempt ([below](#get-v1sessionsidfailed-requestsentry)); `output_tokens` is absent when no usage arrived. `status` is the usage status.
-  - `compaction`, `background` (other purposes, such as plugin requests; `purpose` names it) and `memory_review` (placed on the newest run that started before it; reviews are not tied to a run): model requests of the same shape.
-  - `agent_turn`: one external-agent turn (its usage record).
+  - `compaction`, `background` (other purposes, such as plugin requests; `purpose` names it) and `memory_review` (tied to its triggering `run_id`; older records without a matching run id fall back to the newest run that started at or before the review): model requests of the same shape. Background post-run requests such as recap or memory review can finish past `finished_at`.
+  - `agent_turn`: one external-agent turn (its usage record; internal external-CLI tool timings are not exposed).
   - `tool`: one tool admission: `start` when it began to run (after any approval), `end` when its result was stored. `status` is `ok`, `error`, `running`, or `interrupted` (an attempt Core stopped in, or the run ended without its result). `title` is a short label from its first argument among path, pattern, query, command, URL or name: one line, at most 80 characters, secret-like values `[redacted]`. Arguments and outputs are never included.
   - `approval`: a wait for a decision: `start` when it was asked, `end` when decided; `status` is the approval's (`approved`, `rejected`, `denied`, `expired`, `cancelled`, `pending`); `resolver` names a decider other than a person.
   - `child`: a subagent or external-agent child dispatched by `call_id` in `step`, from its dispatch to the end of the child's own run (read from the child conversation; a child the parent did not wait for may end after the parent's run). `status` is `completed`, `failed` or `interrupted` (its run was stopped, or no end of it was recorded and the parent's run ended), or the outcome its delivery recorded; `running` while the child's run is open, which after the parent's run ended keeps `end` at `finished_at`.
@@ -11188,14 +11598,15 @@ Path: `id` session id or lane handle.
 Request:
 
 ```json
-{ "project_id": "demo", "cwd": "/projects/demo", "name": "Layout" }
+{ "project_id": "demo", "cwd": "/projects/demo", "name": "Layout", "worktree": false }
 ```
 
 The body is at most 65536 bytes. Other fields are ignored.
 
 - `project_id` and `cwd` both empty keeps the existing scratch workspace, or allocates a new one named from `name`.
 - `project_id` empty and `cwd` set binds that absolute directory. It must exist, be a directory, and be listable. `kind` becomes `project`, `roots` is that directory, and there is no `project_id`.
-- `project_id` set must name a project. `cwd` empty follows the project's primary (`follow_primary` true). A `cwd` must be inside a project directory. A project with no folders uses its library. A directory that cannot be used is `400`.
+- `project_id` set must name a project. `cwd` empty follows the project's primary (`follow_primary` true). A `cwd` must be inside a project directory or inside a linked git worktree sharing the same git repository as one of the project's folders (which binds the conversation to that worktree while keeping project inheritance). A project with no folders uses its library. A directory that cannot be used is `400`.
+- `worktree` (boolean, optional): when true, provisions a new Core-managed git worktree and branch for the conversation off optional `base_ref` (defaults to the repository's current branch or `HEAD`) using optional `branch` (branch name or slug hint, defaults to `gyres/<slug>` derived from `name`). Refused (`400`) for folderless projects, non-git directories, or invalid refs.
 
 Response: `200`, the workspace view.
 
@@ -13340,6 +13751,66 @@ Errors:
 
 Events: none.
 
+### POST /v1/diagnostics/client-error
+
+Auth: any key
+Effect: Records a sanitized client-side error event into Core's rotated client error log (`<home>/logs/client.jsonl`). Every string field is scrubbed for secrets before writing, and query parameters or URL fragments are stripped from `route`. The response sends `Cache-Control: no-store`.
+
+Request:
+
+```json
+{
+  "kind": "react_boundary",
+  "client": "web",
+  "message": "Cannot read properties of undefined",
+  "stack": "TypeError: ...",
+  "component_stack": "at SettingsPage ...",
+  "route": "/settings/about",
+  "app_version": "0.70.0"
+}
+```
+
+- `kind` (string, required): one of `error`, `unhandledrejection`, `react_boundary`, `sse_error`.
+- `client` (string, required): one of `web`, `desktop`, `mac`, `ios`, `android`.
+- `message` (string, required): non-empty error summary (truncated to 2048 bytes).
+- `stack` (string, optional): stack trace (truncated to 8192 bytes).
+- `component_stack` (string, optional): UI component stack trace (truncated to 4096 bytes).
+- `route` (string, optional): client pathname only; query strings and fragments are removed (truncated to 512 bytes).
+- `app_version` (string, optional): client build or release version (truncated to 128 bytes).
+- The request body is limited to 16 KiB. Requests are rate-limited per access key (30 per minute).
+
+Response: `204` with no body.
+
+Errors:
+
+- `400` invalid JSON, missing `message`, or unsupported `kind` or `client`
+- `413` request body exceeds 16 KiB
+- `429` too many client error reports (`Retry-After: 5`)
+- `500` the error record could not be written
+
+Events: none.
+
+### GET /v1/diagnostics/bundle
+
+Auth: admin
+Effect: Builds and returns a redacted `.zip` diagnostics archive (`gyres-diagnostics-YYYYMMDD-HHMMSS.zip`) containing system metadata and bounded, secret-redacted tails of Core's local logs. No secrets, access keys, API keys, TLS private keys, chat transcripts, or workspace files are included. The response sends `Cache-Control: no-store`, `Content-Type: application/zip`, and `Content-Disposition: attachment; filename="gyres-diagnostics-YYYYMMDD-HHMMSS.zip"`.
+
+Request: no body.
+
+Response: `200`
+
+A zip archive containing:
+
+- `metadata.json`: JSON object with `generated_at`, `core_version`, `api_version`, `go_version`, `os`, `arch`, `uptime_seconds`, `mode` (omitted when unset), `enabled_plugins` (sorted plugin names), and `included_logs` (archive paths of included log files).
+- `logs/<name>`: bounded tails (up to 2 MiB per file, 16 MiB total) of present allowlisted log files (`core.jsonl`, `client.jsonl`, `core.log`, `app.log`, `updates.log`, and their numeric rotated backups), each scrubbed for secrets before archiving.
+
+Errors:
+
+- `403` administrator key required
+- `500` the archive could not be built
+
+Events: none.
+
 
 <!-- file: http/users.md -->
 
@@ -13566,7 +14037,7 @@ Sent once when the stream opens, before any other frame.
   "version": "1.4.0",
   "instance_id": "0123456789abcdef0123456789abcdef",
   "storage_space": { "data": "ok", "home": "low" },
-  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed", "skills.changed"]
+  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed", "skills.changed", "open_artifact.open", "open_artifact.wake_draft"]
 }
 ```
 
@@ -13738,6 +14209,22 @@ A run asked the owner a question (`ask_user_question`, or an external agent requ
 
 Refetch: `GET /v1/sessions/{id}/user-questions`. A client already on the run stream also gets `user_question`.
 
+### session.elicitation
+
+An MCP tool call in a live run requested interactive owner input (form or URL elicitation). The id matches `GET /v1/sessions/{id}/elicitations`.
+
+```json
+{
+  "type": "session.elicitation",
+  "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+  "elicitation_id": "6f1c2a40-7b3e-4d1a-9c20-1a2b3c4d5e70"
+}
+```
+
+- `elicitation_id` is the pending elicitation id.
+
+Refetch: `GET /v1/sessions/{id}/elicitations`. A client already on the run stream also gets `mcp_elicitation`.
+
 ### session.task
 
 What the conversation's run state, pending messages, or child agents show has changed, apart from run start and finish. Sent when the task receipt's id, state, reason, non-internal queued messages, or children change; when pause or resume changes the live run (including the end of a pausing operation); when the run starts or stops waiting for children; after a successful queue, edit, delete, or hold of a pending message; and when an external-agent start is stopped before the turn is accepted. A child's change is sent for the child and again for its parent. Optional: listed in `ready.publishes`.
@@ -13906,6 +14393,49 @@ Core's HTTPS state or settings changed: anything `GET /v1/tls` reports except th
 No `session_id`.
 
 Refetch: an administrator reads `GET /v1/tls`.
+
+### open_artifact.open
+
+The Open Artifact bridge asked to show an artifact for a conversation. Optional: listed in `ready.publishes`.
+
+```json
+{
+  "type": "open_artifact.open",
+  "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+  "artifact_id": "art_123",
+  "artifact_url": "open-artifact://artifact/art_123",
+  "proxy_url": "/v1/open-artifact/proxy/0123456789abcdef0123456789abcdef/a/art_123",
+  "title": "Quarterly Slides",
+  "auto_open": true
+}
+```
+
+- `session_id` is the conversation handle.
+- `artifact_id` and `artifact_url` identify the artifact.
+- `proxy_url` is a short-lived capability-token URL relative to Core.
+- `auto_open` reflects the plugin setting for automatically opening the embedded tab.
+
+Refetch: none; open `proxy_url` in the conversation's content panel when `auto_open` is true.
+
+### open_artifact.wake_draft
+
+An owner comment or Ask request from Open Artifact was routed to the chat composer because `wake_to_composer` is enabled. Optional: listed in `ready.publishes`.
+
+```json
+{
+  "type": "open_artifact.wake_draft",
+  "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+  "artifact_id": "art_123",
+  "artifact_url": "open-artifact://artifact/art_123",
+  "title": "Quarterly Slides",
+  "text": "[Artifact comment sent to agent]\nPlease update slide 2"
+}
+```
+
+- `session_id` is the conversation handle.
+- `text` is the owner's draft text to populate into the conversation composer without sending.
+
+Refetch: none; place `text` into the conversation's composer draft.
 
 ## Run events (GET /v1/sessions/{id}/events)
 
@@ -14299,6 +14829,56 @@ When the native wait is cancelled:
 - An external-agent question that is cancelled can instead send `source` as `""` and `answers` as `null`, with no `error`.
 
 Refetch: drop the open question. The list from `GET /v1/sessions/{id}/user-questions` no longer includes a resolved batch.
+
+### mcp_elicitation
+
+An MCP tool call requested interactive input from the owner (form mode or URL mode). Sent when the request opens, and sent again with `"url_completed": true` if a URL-mode server reports out-of-band completion while the card is still open.
+
+```json
+{
+  "type": "mcp_elicitation",
+  "elicitation": {
+    "id": "6f1c2a40-7b3e-4d1a-9c20-1a2b3c4d5e70",
+    "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+    "tool_call_id": "call_2",
+    "server_id": "docs",
+    "server_name": "Docs",
+    "tool_name": "create_ticket",
+    "mode": "form",
+    "message": "Enter ticket details",
+    "requested_schema": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "title": "Title" }
+      },
+      "required": ["title"]
+    },
+    "created": "2026-10-14T12:00:00Z"
+  }
+}
+```
+
+- `id` is the elicitation id (a UUID), matching `elicitation_id` on `session.elicitation`.
+- `mode` is `"form"` or `"url"`. In `"url"` mode, `url`, `url_host`, optional `elicitation_id`, and optional `url_completed` are present instead of `requested_schema`.
+
+Refetch: `GET /v1/sessions/{id}/elicitations` if this frame was missed. Respond with `POST /v1/sessions/{id}/elicitations/{eid}`.
+
+### mcp_elicitation_resolved
+
+A pending MCP elicitation ended because the owner responded (`"accept"`, `"decline"`, or `"cancel"`) or the parent tool call was cancelled or timed out (`"cancel"`).
+
+```json
+{
+  "type": "mcp_elicitation_resolved",
+  "id": "6f1c2a40-7b3e-4d1a-9c20-1a2b3c4d5e70",
+  "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+  "action": "accept"
+}
+```
+
+- `action` is `"accept"`, `"decline"`, or `"cancel"`.
+
+Refetch: drop the open elicitation. `GET /v1/sessions/{id}/elicitations` no longer includes it.
 
 ### goal_updated
 

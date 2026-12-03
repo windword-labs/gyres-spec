@@ -188,7 +188,8 @@ Omitted as a whole when empty. Field names are camelCase.
 - `authorId`, `authorParticipantId`, `dispatchId`: strings.
 - `targetParticipantIds`: array of strings.
 - `backgroundTrigger`: `{"kind","triggerId","label"}`. `label` is omitted when unset. A scheduled run's prompt has `kind` `schedule` and `triggerId` the plan id (rows written since this field was set there).
-- `internalMessage`: `subAgentCompletion`, `turnAborted`, `dateStampReminder`, `goalContinuation`, `contextUpdate`, `coreMessage`, `botTaskResult`, or `wake` (the hidden first message of a turn a [wake](runs.md#wakes) started).
+- `internalMessage`: `subAgentCompletion`, `turnAborted`, `dateStampReminder`, `goalContinuation`, `contextUpdate`, `coreMessage`, `botTaskResult`, `wake` (the hidden first message of a turn a [wake](runs.md#wakes) started), or `harnessSwitch` (a display-only divider written when a conversation switches between Gyres and an external agent or between two external agents).
+- `harnessSwitch`: `{"fromExecutor","fromLabel","toExecutor","toLabel","turns","toolCalls","omitted","handoff"}` on a `harnessSwitch` divider record (`omitted` and `handoff` omitted when false/empty). Records the deterministic bounded context handoff carried into the target harness.
 - `contextEpoch`: string.
 - `contextUpdateKey`: string. The four values listed under list rows mark a context record.
 - `importedFrom`: `terminal` when the record was copied from a terminal session.
@@ -280,8 +281,9 @@ Content blocks carry only the fields of their `type`:
 ```
 
 - `kind` is `project` or `scratch`. `cwd` and `kind` are always present.
-- `project_id`, `roots`, `follow_primary`, `library`, `chat_dir`, and `child_root` are omitted when empty. `id` (a UUID) is set on a scratch workspace and omitted otherwise. `follow_primary` means `cwd` tracks the project's primary directory.
+- `project_id`, `roots`, `follow_primary`, `library`, `chat_dir`, `child_root`, `worktree_root`, `worktree_branch`, `worktree_base`, and `managed_worktree` are omitted when empty or false. `id` (a UUID) is set on a scratch workspace and omitted otherwise. `follow_primary` means `cwd` tracks the project's primary directory.
 - `child_root` is the directory a child conversation was given when that directory is not one of the parent's.
+- `worktree_root`, `worktree_branch`, `worktree_base`, and `managed_worktree` are set when the conversation is bound to a sibling or Core-managed git worktree of a project; `roots` then lists `worktree_root` followed by `library` and `chat_dir` (not the project's main checkout). `managed_worktree` is true only for worktrees provisioned by Core.
 - `status.available` is false when `cwd` or, for a project, its primary directory cannot be used. An extra root is listed with `available: false` but does not by itself clear `status.available`. A project library or conversation directory that has not been created yet still counts as available.
 - `directories[].reason` is omitted when the directory is usable. When `cwd` is no longer inside the project it is `current directory no longer belongs to this project; choose another location`. A path that fails the directory check carries that check's text, such as `use an absolute directory path on the Core host` or `invalid project cwd "..."`.
 
@@ -466,6 +468,8 @@ Effect: Deletes a main conversation and the files kept for it. A lane handle clo
 
 Path: `id` session id or lane handle.
 
+Query: optional `force_worktree=1` (or `true`) forces physical removal of a Core-managed git worktree even when it has uncommitted changes or unmerged commits. Never affects user-created sibling worktrees.
+
 Request: no body.
 
 Response: `200`
@@ -474,7 +478,7 @@ Response: `200`
 { "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789~side1" }
 ```
 
-`session_id` is the id that was given.
+`session_id` is the id that was given. When the deleted conversation owned a Core-managed git worktree, the response also carries `worktree` (`{status, path, branch?, dirty?, unmerged_commits?, reason?}` with `status` of `removed`, `preserved`, or `missing`). Without `force_worktree=1`, a dirty or unmerged managed worktree is preserved on disk (`status: "preserved"`).
 
 Errors:
 
@@ -817,12 +821,14 @@ Response: `200`
     "model": "example-model",
     "reasoning_effort": "",
     "speed": ""
-  }
+  },
+  "active_executor": "gyres"
 }
 ```
 
 - `settings` is `null` when no model is saved. A title with no model still returns `null`. When present, `provider_id`, `model`, `reasoning_effort`, `speed`, and `updated_at` are always included. Empty `reasoning_effort` or `speed` means the model's default. `updated_by` is the id of the access key that saved the choice, never the secret, and is omitted when unset. `title` is omitted when unset. `PUT` settings does not change `title`.
 - `effective` is the saved choice, else the Settings default, else the first available model. A saved external-agent model on a Bot conversation counts as unset. The four fields are always present; `reasoning_effort` and `speed` may be `""`.
+- `active_executor` is the harness currently bound to or active in this conversation: an external agent executor id (`codex`, `grok`, `pi`, `claude`, `cursor`, `dsh`) while bound to one, `"gyres"` when the conversation has prior native history, or `""` on a fresh empty conversation. Comparing `active_executor` with the harness of `settings` / `effective` tells clients whether a mid-conversation harness switch is pending for the next message.
 - In a Bot chat (main chat, side chat or channel chat) the conversation has no model of its own: it runs on the model of the chat's own Bot. `settings` is that Bot's model (or `null` when unset), `effective` is the Bot's model, else the Settings default, else the first available model, and `bot` is `{"scope": "bot", "bot_id", "bot_model", "task_model", "follows_default"}`: `bot_id` is the chat's Bot (an `id` from `GET /v1/bots`), each model `{provider_id, model, reasoning_effort, speed}` or `null` when unset, and `follows_default` is `true` while the Bot has no model of its own, so the chat follows the Settings default (and moves with it). A Bot never runs on another Bot's model: a specialist without a model follows the Settings default, not the primary's model. `bot` is omitted outside Bot chats. In a project's Coordinator chat (or a chat branched from or set aside by one) the chat's Bot is the project's lead: `settings` and `effective` are the project's Coordinator model, which is the lead's Bot model, when it has one, and `bot` is `{"scope": "project", "project_id", "project_model", "bot_id", "bot_model", "task_model", "follows_default"}` with `project_model` `null` while the chat follows the Settings default.
 
 Errors:
@@ -855,7 +861,7 @@ Request:
 - `target` (string, optional) applies only in a pinned Bot chat (the main chat, a channel's current chat, a Project's current Coordinator and their lanes; since #2198 a chat `/new` set aside, a side or parallel chat has its own setting like any conversation; since #2477 a side or parallel chat of no Bot chat is a plain conversation, and a chat `/new` set aside stays its Bot's, #2481): it always changes the chat's own Bot (in a project's Coordinator chat, the project's lead), never another Bot. `"bot"` (default) sets that Bot's model, which every chat of that Bot uses from its next turn; `"bot"` with `provider_id` and `model` both `""` clears it and its reasoning effort, so the Bot follows the Settings default. `"task"` sets only the Bot's task model, and `"task"` with both `""` clears it (tasks follow the Bot's model). In a project's Coordinator chat the default is `"project"`: it sets that project's Coordinator model, the lead's Bot model (both `""` clear it, so its Coordinator chats follow the Settings default). A cleared choice with a non-empty `reasoning_effort`, or only one of `provider_id` and `model`, is `400`. Outside Bot chats it is ignored.
 - The body is at most 4096 bytes. Other fields are ignored.
 
-A conversation an external agent owns can stay on that agent. Pointing it at a provider, or at a different external agent, is refused. A Bot conversation cannot be pointed at an external agent (`400`). A plain conversation follows the rule above whether or not it ran on Gyres' own models (#2477; from #2198 until then, one that ran as the Bot answered `409`).
+An ordinary main-lane conversation may switch across harnesses (`Native ↔ External` and `External A → External B`): saving a model on another harness updates only the saved setting (`active_executor` stays unchanged and no divider or binding change occurs until the next turn is sent, so switching back before sending has no side effects). A Bot conversation cannot be pointed at an external agent (`400`), a branch lane cannot use an external agent (`400`), and a non-administrator key requires the agent's "Allow non-administrators" setting (`403`).
 
 Response: `200`, the same object as `GET /v1/sessions/{id}/settings`, including the saved choice.
 
@@ -871,8 +877,8 @@ Errors:
 - `400` unsupported reasoning_effort for this model
 - `400` unsupported speed for this model
 - `400` Bot conversations run on a configured provider, not an external agent
-- `409` `This conversation uses {Label}; start a new conversation to switch agents`
-- `409` `This conversation runs on Gyres' own models; start a new conversation to use an external agent`
+- `400` `{Label} cannot run in a branch of a conversation`
+- `403` `Ask an administrator to turn on "Allow non-administrators" for {Label} in Settings → External agents.`
 - `500` the agent binding or the settings could not be read or saved
 
 Events: `session.settings` when the saved choice changes; in a Bot chat, for every Bot chat when the Bot model changes, and `bot.changed`.
@@ -939,6 +945,7 @@ Query: `limit` (1–20, default 10), `before` (a `run_id` from a previous page: 
   "session_id": "…",
   "runs": [{
     "run_id": "task_…", "executor": "agent", "source": "user",
+    "prompt": "Run the usage tests and check for regressions",
     "started_at": "2026-11-21T10:00:00Z", "finished_at": "2026-11-21T10:01:12Z",
     "outcome": "completed", "stop_reason": "", "code": "", "duration_ms": 72000,
     "resumed": [{"at": "2026-11-21T10:00:40Z", "cause": "restart"}],
@@ -955,11 +962,12 @@ Query: `limit` (1–20, default 10), `before` (a `run_id` from a previous page: 
 ```
 
 - `runs` are newest first. `next_before` is the `before` of the next page, `null` on the last.
+- `prompt` is a single-line excerpt (at most 240 characters, whitespace collapsed, secret-like values `[redacted]`, `<session_references>` wrappers excluded) of the user message that triggered the run; omitted when empty or when the run was started by an internal or system message.
 - `outcome` is `completed`, `failed`, `aborted`, `declined`, or `running` while the run has no finish record (also a run Core stopped in, until the next run closes it). `executor` is `agent` for Core's own loop, else the external agent's name. `resumed` lists continuations after a restart, a manual Continue or a parent's resume.
 - `spans` are sorted by `start`. `end` is `null` while open; once the run has finished every span has an `end` (a span still open then ends at `finished_at`), so a finished run's timeline does not change over time. `step` is the run's step (1-based) where known. Kinds:
   - `model`: one model request attempt, from the usage records: retries and fallbacks of a step share `request_id` and `step`, with `attempt` and `fallback_from`; `failed_request` names the raw entry of a failed attempt ([below](#get-v1sessionsidfailed-requestsentry)); `output_tokens` is absent when no usage arrived. `status` is the usage status.
-  - `compaction`, `background` (other purposes, such as plugin requests; `purpose` names it) and `memory_review` (placed on the newest run that started before it; reviews are not tied to a run): model requests of the same shape.
-  - `agent_turn`: one external-agent turn (its usage record).
+  - `compaction`, `background` (other purposes, such as plugin requests; `purpose` names it) and `memory_review` (tied to its triggering `run_id`; older records without a matching run id fall back to the newest run that started at or before the review): model requests of the same shape. Background post-run requests such as recap or memory review can finish past `finished_at`.
+  - `agent_turn`: one external-agent turn (its usage record; internal external-CLI tool timings are not exposed).
   - `tool`: one tool admission: `start` when it began to run (after any approval), `end` when its result was stored. `status` is `ok`, `error`, `running`, or `interrupted` (an attempt Core stopped in, or the run ended without its result). `title` is a short label from its first argument among path, pattern, query, command, URL or name: one line, at most 80 characters, secret-like values `[redacted]`. Arguments and outputs are never included.
   - `approval`: a wait for a decision: `start` when it was asked, `end` when decided; `status` is the approval's (`approved`, `rejected`, `denied`, `expired`, `cancelled`, `pending`); `resolver` names a decider other than a person.
   - `child`: a subagent or external-agent child dispatched by `call_id` in `step`, from its dispatch to the end of the child's own run (read from the child conversation; a child the parent did not wait for may end after the parent's run). `status` is `completed`, `failed` or `interrupted` (its run was stopped, or no end of it was recorded and the parent's run ended), or the outcome its delivery recorded; `running` while the child's run is open, which after the parent's run ended keeps `end` at `finished_at`.
@@ -1025,14 +1033,15 @@ Path: `id` session id or lane handle.
 Request:
 
 ```json
-{ "project_id": "demo", "cwd": "/projects/demo", "name": "Layout" }
+{ "project_id": "demo", "cwd": "/projects/demo", "name": "Layout", "worktree": false }
 ```
 
 The body is at most 65536 bytes. Other fields are ignored.
 
 - `project_id` and `cwd` both empty keeps the existing scratch workspace, or allocates a new one named from `name`.
 - `project_id` empty and `cwd` set binds that absolute directory. It must exist, be a directory, and be listable. `kind` becomes `project`, `roots` is that directory, and there is no `project_id`.
-- `project_id` set must name a project. `cwd` empty follows the project's primary (`follow_primary` true). A `cwd` must be inside a project directory. A project with no folders uses its library. A directory that cannot be used is `400`.
+- `project_id` set must name a project. `cwd` empty follows the project's primary (`follow_primary` true). A `cwd` must be inside a project directory or inside a linked git worktree sharing the same git repository as one of the project's folders (which binds the conversation to that worktree while keeping project inheritance). A project with no folders uses its library. A directory that cannot be used is `400`.
+- `worktree` (boolean, optional): when true, provisions a new Core-managed git worktree and branch for the conversation off optional `base_ref` (defaults to the repository's current branch or `HEAD`) using optional `branch` (branch name or slug hint, defaults to `gyres/<slug>` derived from `name`). Refused (`400`) for folderless projects, non-git directories, or invalid refs.
 
 Response: `200`, the workspace view.
 

@@ -627,3 +627,119 @@ Errors:
 - `404` `frame expired` (unknown, older than 10 minutes, or already dropped)
 
 Events: none.
+
+### GET /v1/open-artifact/status
+
+Auth: any key
+Effect: Reports whether the bundled Open Artifact plugin is enabled, the pinned CLI version, runtime probe status, current bridge connection state, and active plugin settings. Does not start the bridge or download packages. Sends `Cache-Control: no-store`.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "enabled": true,
+  "pinned_version": "0.21.0",
+  "state": "stopped",
+  "available": true,
+  "source": "npx @open-artifact/cli",
+  "path": "/usr/bin/npx",
+  "version": "0.21.0",
+  "node_version": "v22.18.0",
+  "daemon_version": "",
+  "error": "",
+  "settings": {
+    "wake_to_composer": false,
+    "auto_open": true,
+    "binary_path": ""
+  }
+}
+```
+
+- `state` is `stopped`, `connecting`, `connected`, `disconnected`, or `error`.
+- `available` is true when a usable runtime was found without starting the bridge.
+
+Errors: none beyond authentication.
+
+Events: none.
+
+### POST /v1/sessions/{id}/open-artifact/view
+
+Auth: any key
+Effect: Mints a short-lived capability-token reverse-proxy URL for viewing an Open Artifact deliverable inside a conversation. Starts the local Open Artifact bridge lazily if needed. Sends `Cache-Control: no-store`.
+
+Path: `id` conversation id or open lane.
+
+Request:
+
+```json
+{
+  "url": "open-artifact://artifact/art_123",
+  "title": "Quarterly Slides"
+}
+```
+
+- `url` (string, required) must match `open-artifact://artifact/<id>`.
+- `title` (string, optional) fallback title when the daemon does not return one.
+
+Response: `200`
+
+```json
+{
+  "url": "/v1/open-artifact/proxy/0123456789abcdef0123456789abcdef/a/art_123",
+  "artifact_url": "open-artifact://artifact/art_123",
+  "artifact_id": "art_123",
+  "title": "Quarterly Slides",
+  "expires_at": "2026-10-14T13:00:00Z"
+}
+```
+
+- `url` is relative to Core. The token is 32 lowercase hex characters.
+- `expires_at` is one hour after this call, UTC; each successful proxied read extends the grant by one hour.
+
+Errors:
+
+- `404` `session not found`
+- `404` `the open-artifact plugin is not enabled` with `"code": "plugin_disabled"`
+- `400` `invalid JSON body` or `url must be open-artifact://artifact/<id>`
+- `503` runtime or bridge is unavailable
+- `502` daemon rejected or returned an invalid view address
+
+Events: none.
+
+### GET /v1/open-artifact/proxy/{token}/{path...}
+
+Auth: none
+Effect: Proxies `GET` and `HEAD` requests (including event streams and WebSocket upgrades) to the local Open Artifact daemon granted by `token`. No access key is required; the 128-bit token is the credential. Core strips caller credentials and cookies before forwarding, refuses path traversal and private harness endpoints, and rewrites root-relative asset and API URLs in HTML responses so they stay within the token prefix. Each successful request extends the grant by one hour.
+
+Path: `token` the 32-character capability token. `path` the relative path on the granted daemon.
+
+Request: no body.
+
+Response: the proxied daemon response with `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and `X-Content-Type-Options: nosniff`. Upstream `Set-Cookie` headers are stripped.
+
+Errors:
+
+- `404` unknown or expired token, deleted conversation, or rejected path (`..`, NUL, backslash, host escape, or private harness endpoint). Plain text `404 page not found`.
+- `502` local daemon unavailable.
+
+Events: none.
+
+### POST /v1/open-artifact/proxy/{token}/{path...}
+
+Auth: none
+Effect: Proxies `POST` requests from the embedded Open Artifact Shell (such as comments, Ask, and boot API calls) to the local daemon granted by `token`. Applies the same token validation, credential stripping, and path checks as `GET /v1/open-artifact/proxy/{token}/{path...}`.
+
+Path: `token` the 32-character capability token. `path` the relative path on the granted daemon.
+
+Request: the Shell API request body.
+
+Response: the proxied daemon response with `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and `X-Content-Type-Options: nosniff`. Upstream `Set-Cookie` headers are stripped.
+
+Errors:
+
+- `404` unknown or expired token, deleted conversation, or rejected path. Plain text `404 page not found`.
+- `502` local daemon unavailable.
+
+Events: none.

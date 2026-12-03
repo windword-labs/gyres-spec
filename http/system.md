@@ -1130,3 +1130,63 @@ Errors:
 - `500` the setting could not be saved
 
 Events: none.
+
+### POST /v1/diagnostics/client-error
+
+Auth: any key
+Effect: Records a sanitized client-side error event into Core's rotated client error log (`<home>/logs/client.jsonl`). Every string field is scrubbed for secrets before writing, and query parameters or URL fragments are stripped from `route`. The response sends `Cache-Control: no-store`.
+
+Request:
+
+```json
+{
+  "kind": "react_boundary",
+  "client": "web",
+  "message": "Cannot read properties of undefined",
+  "stack": "TypeError: ...",
+  "component_stack": "at SettingsPage ...",
+  "route": "/settings/about",
+  "app_version": "0.70.0"
+}
+```
+
+- `kind` (string, required): one of `error`, `unhandledrejection`, `react_boundary`, `sse_error`.
+- `client` (string, required): one of `web`, `desktop`, `mac`, `ios`, `android`.
+- `message` (string, required): non-empty error summary (truncated to 2048 bytes).
+- `stack` (string, optional): stack trace (truncated to 8192 bytes).
+- `component_stack` (string, optional): UI component stack trace (truncated to 4096 bytes).
+- `route` (string, optional): client pathname only; query strings and fragments are removed (truncated to 512 bytes).
+- `app_version` (string, optional): client build or release version (truncated to 128 bytes).
+- The request body is limited to 16 KiB. Requests are rate-limited per access key (30 per minute).
+
+Response: `204` with no body.
+
+Errors:
+
+- `400` invalid JSON, missing `message`, or unsupported `kind` or `client`
+- `413` request body exceeds 16 KiB
+- `429` too many client error reports (`Retry-After: 5`)
+- `500` the error record could not be written
+
+Events: none.
+
+### GET /v1/diagnostics/bundle
+
+Auth: admin
+Effect: Builds and returns a redacted `.zip` diagnostics archive (`gyres-diagnostics-YYYYMMDD-HHMMSS.zip`) containing system metadata and bounded, secret-redacted tails of Core's local logs. No secrets, access keys, API keys, TLS private keys, chat transcripts, or workspace files are included. The response sends `Cache-Control: no-store`, `Content-Type: application/zip`, and `Content-Disposition: attachment; filename="gyres-diagnostics-YYYYMMDD-HHMMSS.zip"`.
+
+Request: no body.
+
+Response: `200`
+
+A zip archive containing:
+
+- `metadata.json`: JSON object with `generated_at`, `core_version`, `api_version`, `go_version`, `os`, `arch`, `uptime_seconds`, `mode` (omitted when unset), `enabled_plugins` (sorted plugin names), and `included_logs` (archive paths of included log files).
+- `logs/<name>`: bounded tails (up to 2 MiB per file, 16 MiB total) of present allowlisted log files (`core.jsonl`, `client.jsonl`, `core.log`, `app.log`, `updates.log`, and their numeric rotated backups), each scrubbed for secrets before archiving.
+
+Errors:
+
+- `403` administrator key required
+- `500` the archive could not be built
+
+Events: none.

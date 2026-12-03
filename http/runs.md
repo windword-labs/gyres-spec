@@ -399,9 +399,10 @@ Response: `200` `{"tasks": [ … ]}`, each task as in [`GET …/task`](#get-v1se
 - `notice`: the needs-attention condition Core last posted to the Bot for this task (`blocked`, `capped`, `usage_limited`, or `approval:` plus the attempt). Core posts each condition once (an approval wait once until it is answered).
 - `skips`: triggers that arrived while an attempt was running and were skipped, the newest 20: `{at, source, trigger}`, `source` being `schedule:<plan id>`, `schedule:<plan id> (run now)`, `bot_task` or `owner (advance now)`.
 - `reason`: why a standalone task is `capped`, `paused` or `cancelled` (for example `reached its budget of 3 attempt(s)`). `capped_until`: when a standalone task capped by its `daily_tokens` takes attempts again (the next local midnight).
-- `tokens_today` (always present): the tokens of the task's attempts started since local midnight, what `daily_tokens` measures. `next_wake`: the task's next wake, when it has one: its lane's goal or loop wake, else the next run of an active plan that advances it.
-- `project_name`: the Project's name (absent for global work or a Project that no longer exists). `initiator_name`: the initiator's readable name, the access key's name or, for `schedule:<plan id>`, the plan's. `plans`: the plans whose `task_id` is this task, `{id, name, state}` (standalone tasks).
+- `tokens_today` (always present): the tokens of the task's attempts started since local midnight, what `daily_tokens` measures. `next_wake`: the task's next wake, when it has one: its lane's goal or loop wake, else the next run of an active plan that advances it. When an active loop task has no live run in progress and has a pending wake, the task view reports `status` `waiting` with `next_wake` populated (while a check is actively running, `status` stays `active`).
+- `project_name`: the Project's name (absent for global work or a Project that no longer exists). `initiator_name`: the initiator's readable name, the access key's name or, for `schedule:<plan id>`, the plan's. `plans`: the plans whose `task_id` is this task, `{id, name, state, reason?}` (standalone tasks).
 - `approval` (Core 0.128+): while `notice` is `approval:…` and an approval still waits in the latest attempt's conversation, the oldest one as the approvals list shows it: `{id, tool, summary, count}`, `tool` being the tool's label (else its name), `summary` the request's resource on one line, at most 160 characters (for a resource that is a tool's JSON input, its `command`, `cmd`, `path` or `url`), and `count` how many wait there.
+- `paused_plan`: present on a live (`waiting` or `active`), non-archived standalone task when an advancing plan was automatically paused due to an error (not manually paused, and not paused because the task itself was paused or capped): `{id, name, reason}`.
 - A standalone task's attempt also has `source` (what started it: `schedule:<plan id>`, `owner` for a plan's "run now" or the board's advance, `bot_task`) and, for a scheduled attempt, `report` (`notify`, `quiet` or `complete`, what the run reported). Attempts recorded before Core 0.114 have neither.
 
 A plugin page may read these through its hook token: see [Tasks for plugin pages](#tasks-for-plugin-pages). A Bot task's `bot.result` is left out there, and the answer adds `projects`: the registered Projects, `[{id, name}]` (a page cannot read `GET /v1/projects`), and (Core 0.128+) `options`, the Tasks board's new-task choices without secrets: `models` (`[{provider_id, provider_name, model, name}]`, the enabled providers' activated models), `default_model` and `executors` (`[{executor, label}]`, the external agents that are enabled with unattended use on).
@@ -497,7 +498,7 @@ Events: as for `POST /v1/tasks/{id}/{action}`.
 
 ### Tasks for plugin pages
 
-A hook token reaches `GET /v1/tasks`, `GET /v1/tasks/{id}`, `POST /v1/tasks/{id}/{pause|resume|advance|cancel}` and `PUT /v1/tasks/{id}/budget` only when its invocation is a tool call from the page of a **bundled** plugin (`POST /v1/plugins/{name}/tools/{tool}` without `session_id`, run in the Bot main chat, the owner's click or page load). Any other hook token, including one of the same plugin from a model's call or a panel in another conversation, gets `403`. Only the bundled `tasks` plugin's page (the Tasks board) may also `POST /v1/tasks`; its task's `initiator` is the access key that made the page call. Core 0.114+.
+A hook token reaches `GET /v1/tasks`, `GET /v1/tasks/{id}`, `POST /v1/tasks/{id}/{pause|resume|advance|cancel}` and `PUT /v1/tasks/{id}/budget` only when its invocation is a tool call from the page of a **bundled** plugin (`POST /v1/plugins/{name}/tools/{tool}` without `session_id`, run in the Bot main chat, the owner's click or page load). Any other hook token, including one of the same plugin from a model's call or a panel in another conversation, gets `403`. Only the bundled `tasks` plugin's page (the Tasks board) may also `POST /v1/tasks` (its task's `initiator` is the access key that made the page call), `POST /v1/schedules/{job}/resume` (only for schedules with a `task_id`), and `POST /v1/approvals/{approval}/decision` (only `once` or `reject`, for a pending approval belonging to an active, non-archived task's latest attempt). Core 0.114+.
 
 ### GET /v1/wakes
 
@@ -632,6 +633,59 @@ Errors:
 
 - `404` session not found
 - `503` ask_user_question is unavailable
+
+Events: none.
+
+### GET /v1/sessions/{id}/elicitations
+
+Auth: any key (first user only)
+Effect: Lists pending MCP elicitation requests a live turn is waiting on for this conversation. A new elicitation is also announced as `session.elicitation` on `GET /v1/events` and `mcp_elicitation` on the run stream. The list is empty when nothing is waiting. Elicitations live only in memory; a restart or call cancellation drops them and they are never auto-accepted.
+
+Path: `id` conversation handle.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "elicitations": [
+    {
+      "id": "018f3a2b-7c4d-7e5f-a6b7-8c9d0e1f2a3d",
+      "session_id": "2026-10-14T12-04-05_018f3a2b-7c4d-7e5f-a6b7-8c9d0e1f2a3b",
+      "tool_call_id": "call_2",
+      "server_id": "docs",
+      "server_name": "Docs",
+      "tool_name": "create_ticket",
+      "mode": "form",
+      "message": "Enter ticket details",
+      "requested_schema": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string", "title": "Title"},
+          "urgent": {"type": "boolean", "default": false}
+        },
+        "required": ["title"]
+      },
+      "created": "2026-10-14T12:04:05Z"
+    }
+  ]
+}
+```
+
+- `id` is the elicitation request id (a UUID). Pass it as `{eid}` when responding.
+- `session_id`, `tool_call_id`, `server_id`, `server_name`, and `tool_name` identify the conversation and MCP tool call that triggered the request.
+- `mode` is `"form"` or `"url"`.
+- `message` is the server's prompt text (with configured MCP server secrets redacted).
+- In `"form"` mode, `requested_schema` holds the flat JSON Schema object describing the requested fields.
+- In `"url"` mode, `url` is the validated `http://` or `https://` URL, `url_host` is its parsed host, `elicitation_id` (optional) is the server's correlation id, and `url_completed` is `true` once the server sends an out-of-band completion notification.
+- `created` is UTC.
+
+Errors:
+
+- `403` only the first user of this Core can use this
+- `404` session not found
+- `503` MCP unavailable
 
 Events: none.
 
@@ -1199,3 +1253,133 @@ Errors:
 - `503` ask_user_question is unavailable
 
 Events: run stream `user_question` again, with the moved `deadline`, when it moved.
+
+### POST /v1/sessions/{id}/elicitations/{eid}
+
+Auth: any key (first user only)
+Effect: Submits the owner's response to one pending MCP elicitation request. The live MCP tool call continues with this response. For `"form"` mode with `action: "accept"`, `content` is validated against `requested_schema` before resolving; validation errors leave the elicitation pending so the owner can correct the input.
+
+Path: `id` conversation handle. `eid` the elicitation `id` from `GET …/elicitations`.
+
+Request:
+
+```json
+{
+  "action": "accept",
+  "content": {"title": "Fix login timeout", "urgent": true}
+}
+```
+
+- `action` (string, required): `"accept"`, `"decline"`, or `"cancel"`.
+- `content` (object, optional): submitted form values for `"form"` mode when `action` is `"accept"`. Ignored for `"decline"`, `"cancel"`, and `"url"` mode.
+
+Response: `200`
+
+```json
+{"ok": true}
+```
+
+Errors:
+
+- `400` invalid json
+- `400` invalid elicitation action
+- `400` elicitation content does not match requested schema
+- `403` only the first user of this Core can use this
+- `404` session not found
+- `404` elicitation does not belong to this session
+- `409` elicitation not found
+- `409` elicitation already resolved
+- `503` MCP unavailable
+
+Events: run stream `mcp_elicitation_resolved`.
+
+### GET /v1/sessions/{id}/mcp-apps/{snapshot}
+
+Auth: any key (first user only)
+Effect: Returns one read-only MCP App snapshot captured when an MCP tool call returned a `ui://` resource in this conversation, together with whether its MCP server is currently connected.
+
+Path: `id` conversation handle. `snapshot` the `snapshot_id` from the tool result's `details.mcp_app`.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "snapshot_id": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+  "session_id": "2026-10-14T12-04-05_018f3a2b-7c4d-7e5f-a6b7-8c9d0e1f2a3b",
+  "server_id": "srv_1",
+  "server_name": "Charts",
+  "tool_name": "render_chart",
+  "resource_uri": "ui://charts/view",
+  "title": "Revenue chart",
+  "html": "<!doctype html><html>...</html>",
+  "csp": {
+    "resourceDomains": ["https://cdn.example.com"],
+    "connectDomains": ["https://api.example.com"]
+  },
+  "online": true
+}
+```
+
+- `html` is the captured HTML document with configured server secrets redacted (up to 1 MiB).
+- `csp` is omitted when the resource declared no valid HTTPS origins.
+- `online` is true when `server_id` is currently enabled and connected; when false, the snapshot still renders read-only from history.
+
+Errors:
+
+- `403` only the first user of this Core can use this
+- `404` session not found
+- `404` MCP app snapshot not found
+- `503` MCP unavailable
+
+Events: none.
+
+### POST /v1/sessions/{id}/mcp-apps/{snapshot}/call
+
+Auth: any key (first user only)
+Effect: Proxies an interactive `tools/call` request from a rendered MCP App back to the same MCP server that produced `snapshot`. Tools on any other MCP server and native tools are unreachable. Execution is always gated by the conversation's normal approval policy and grants (creating a pending approval card when not already granted).
+
+Path: `id` conversation handle. `snapshot` the `snapshot_id` from the tool result's `details.mcp_app`.
+
+Request:
+
+```json
+{
+  "name": "refresh_chart",
+  "arguments": {"range": "7d"}
+}
+```
+
+- `name` (string, required): the original MCP tool name on `snapshot`'s server.
+- `arguments` (object, optional): JSON object of arguments passed to the tool; omitted or `null` defaults to `{}`.
+
+Response: `200`
+
+```json
+{
+  "content": [{"type": "text", "text": "Refreshed"}],
+  "structuredContent": {"points": 7},
+  "isError": false
+}
+```
+
+- `content` is the redacted array of MCP content blocks returned by the tool.
+- `structuredContent` is present when the tool returned structured output.
+- `isError` reports whether the MCP tool reported an error result.
+
+Errors:
+
+- `400` invalid json, missing tool name, or non-object tool arguments
+- `403` only the first user of this Core can use this
+- `403` MCP tool is not allowed by server filter
+- `403` tool execution was denied by approval policy or owner decision
+- `404` session not found
+- `404` MCP app snapshot not found
+- `404` MCP tool not found
+- `408` request cancelled
+- `409` MCP configuration or tools changed while waiting for approval
+- `502` MCP call failed
+- `503` MCP unavailable, approvals are not running, or MCP server is offline
+
+Events: `approvals.changed` on `GET /v1/events` (and `approval` on the run stream when a turn is live) if owner approval is required.

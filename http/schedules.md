@@ -339,7 +339,7 @@ Events: `schedules.changed`
 
 ### POST /v1/schedules/{job}/{action}
 
-Auth: any key
+Auth: any key; the Tasks board's [plugin page](runs.md#tasks-for-plugin-pages) hook token (`resume` only, for a plan with `task_id`)
 Effect: Applies one action to a plan. The response is a small JSON object, not the plan. An execution already `running` keeps running after `pause`, `complete` or `delete`.
 
 Path: `job` plan id. `action` is `pause`, `resume`, `run`, `cancel`, `complete` or `delete`. Any other word is an error. `archive-results` is a different route.

@@ -182,7 +182,7 @@ Events: `approvals.changed`
 
 ### POST /v1/approvals/{approval}/decision
 
-Auth: any key
+Auth: any key; the Tasks board's [plugin page](runs.md#tasks-for-plugin-pages) hook token (`once` or `reject` only, for an approval belonging to a live task's attempt)
 Effect: Decides one waiting request. `once` and `reject` affect that request only. `session` and `global` store one grant and also decide every other waiting request that grant covers. An approved call then continues; this response does not include the tool result. A rejected call does not run. `reason` on a rejection is `rejected by user`.
 
 Path: `approval` request `id`.

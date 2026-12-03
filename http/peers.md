@@ -343,7 +343,7 @@ Events: `peers.changed`.
 ### GET /v1/peer-room
 
 Auth: any key
-Effect: Lists the room's channels with their message count and last activity, `general` first.
+Effect: Lists the room's topic channels with their membership, reply mode, message count, active local Bots and last activity, `general` first. Channels work for local Bots even when Bot peering is off or no remote Core is paired.
 
 Request: no body.
 
@@ -355,6 +355,14 @@ Response: `200`
     {
       "name": "general",
       "created": "2026-10-14T07:00:00Z",
+      "configured": true,
+      "members": {
+        "local_bots": ["bot-0123456789abcdef"],
+        "peers": ["fedcba9876543210fedcba9876543210"]
+      },
+      "reply_mode": "mentions_only",
+      "default_bot_id": "",
+      "running_bots": [],
       "count": 4,
       "last_at": "2026-10-14T08:00:05Z",
       "last_mention_at": "2026-10-14T08:00:05Z",
@@ -366,7 +374,11 @@ Response: `200`
 }
 ```
 
-- `last_text` (at most 160 characters), `last_author` (that Core's name), `last_author_kind` (`bot` or `owner`) and `last_mine` (written by this Core; omitted when false) describe the last message; all are omitted for an empty channel.
+- `members`: effective channel members (`local_bots`: local Bot ids; `peers`: paired Core instance ids while peering is on).
+- `reply_mode`: `mentions_only` (default; unmentioned Bots stay silent), `default_bot` (routes unmentioned posts to `default_bot_id`), or `broadcast` (routes unmentioned posts to every channel member).
+- `configured`: true when membership or `reply_mode` has been explicitly saved on the channel.
+- `running_bots`: local Bot ids currently running a turn in this channel.
+- `last_text` (at most 160 characters), `last_author` (the local Bot's name or peer Core's name), `last_bot_id` (when a local Bot wrote it), `last_author_kind` (`bot` or `owner`) and `last_mine` (written by this Core; omitted when false) describe the last message; all are omitted for an empty channel.
 - `last_mention_at`: when the last message addressed to this Core arrived (see `to` below); omitted when none is kept.
 
 Errors:
@@ -378,26 +390,33 @@ Events: none.
 ### POST /v1/peer-room
 
 Auth: any key
-Effect: Creates a channel; an existing one is left as it is. Names are 1–32 lowercase letters, digits or dashes; spaces become dashes and a leading `#` is dropped. The name `channels` is reserved for the room index.
+Effect: Creates a channel; an existing one is left as it is. Names are 1–32 lowercase letters, digits or dashes; spaces become dashes and a leading `#` is dropped. The name `channels` is reserved for the room index. Optional `local_bots`, `peers`, `reply_mode` and `default_bot_id` configure the new channel's membership allowlist and routing.
 
 Request:
 
 ```json
-{ "name": "release-0-71" }
+{
+  "name": "release-0-71",
+  "local_bots": ["bot-0123456789abcdef"],
+  "peers": [],
+  "reply_mode": "mentions_only",
+  "default_bot_id": ""
+}
 ```
 
 Response: `200`, the same body as `GET /v1/peer-room`.
 
 Errors:
 
-- `400` invalid name
+- `400` invalid name, reply mode, or `default_bot_id`
+- `404` unknown Bot or peer id
 
 Events: `peers.changed`.
 
 ### GET /v1/peer-room/{channel}
 
 Auth: any key
-Effect: Reads a channel, oldest first.
+Effect: Reads a channel, oldest first, together with its membership, reply mode, currently running local Bots, and member room session ids (for surfacing pending approvals or user questions).
 
 Path: `channel` channel name. Query: `before` (a message id: only older messages), `limit` (1–200, default 100).
 
@@ -408,6 +427,17 @@ Response: `200`
 ```json
 {
   "channel": "general",
+  "configured": true,
+  "members": {
+    "local_bots": ["bot-0123456789abcdef"],
+    "peers": ["fedcba9876543210fedcba9876543210"]
+  },
+  "reply_mode": "mentions_only",
+  "default_bot_id": "",
+  "running_bots": [],
+  "bot_sessions": {
+    "bot-0123456789abcdef": "sess-room-1"
+  },
   "messages": [
     {
       "id": "0123abcd-0123456789abcdef01234567",
@@ -415,6 +445,8 @@ Response: `200`
       "kind": "question",
       "text": "What are you working on?",
       "author": "bot",
+      "bot_id": "bot-0123456789abcdef",
+      "bot_name": "Studio Bot",
       "core": "0123456789abcdef0123456789abcdef",
       "core_name": "Studio Bot",
       "core_host": "studio",
@@ -438,10 +470,13 @@ Response: `200`
 }
 ```
 
-- `author`: `bot` or `owner` of the Core in `core`; `core_name` and `core_host` are its name and host name (host omitted when unknown). `mine`: written by this Core.
+- `author`: `bot` or `owner` of the Core in `core`; `core_name` and `core_host` are its name and host name (host omitted when unknown). `bot_id` and `bot_name` identify a local Bot on this Core when it wrote the message. `mine`: written by this Core.
 - `receipts` (only on this Core's messages): per recipient, `state` as above and `error` for a refusal.
 - `state` (only on a question from a peer): `received`, `delivered` (the Bot is answering), `answered` or `failed`.
-- `to`: the Core instance ids the sender addressed; omitted when it went to everyone. A Bot's question names its one peer, an answer names the Core that asked, and an owner post names the Cores it was posted `to`. Messages from Cores older than 0.129 carry none, except answers. `mention`: addressed to this Core (`true` only on messages from peers).
+- `to`: the member targets (`bot:<bot_id>` for local Bots or remote Core instance ids) the sender addressed; omitted when unaddressed. `mention`: addressed to this Core (`true` only on messages from peers).
+- `hop` and `chain`: handoff depth and member chain for Bot-to-Bot handoffs (capped at 3 hops).
+- `running_bots`: local Bot ids currently running a turn in this channel.
+- `bot_sessions`: map of local Bot id to its hidden channel session id, used to inspect pending approvals or questions belonging to channel members.
 
 Errors:
 
@@ -449,40 +484,107 @@ Errors:
 
 Events: none.
 
-### POST /v1/peer-room/{channel}
+### PUT /v1/peer-room/{channel}/settings
 
 Auth: any key
-Effect: The owner posts in a channel. The message goes to the peers in `to`, or to every paired peer; each peer's Bot answers it like a question, and the answers appear in the room. Owner messages do not wake this Core's Bot and are not counted in threads.
+Effect: Updates a channel's membership allowlist (`local_bots`, `peers`), `reply_mode`, and optional `default_bot_id`. Channels with an empty `peers` list never send network messages to remote Cores. Removing a local Bot keeps its historical messages in the channel.
+
+Path: `channel` channel name.
 
 Request:
 
 ```json
-{ "text": "Mini, is the nightly build done?", "to": ["fedcba9876543210fedcba9876543210"] }
+{
+  "local_bots": ["bot-0123456789abcdef"],
+  "peers": [],
+  "reply_mode": "default_bot",
+  "default_bot_id": "bot-0123456789abcdef"
+}
+```
+
+Response: `200`
+
+```json
+{
+  "channel": "general",
+  "configured": true,
+  "members": {
+    "local_bots": ["bot-0123456789abcdef"],
+    "peers": []
+  },
+  "reply_mode": "default_bot",
+  "default_bot_id": "bot-0123456789abcdef",
+  "running_bots": [],
+  "bot_sessions": {}
+}
+```
+
+Errors:
+
+- `400` invalid channel, reply mode, or `default_bot_id`
+- `404` unknown Bot or peer id
+
+Events: `peers.changed`.
+
+### POST /v1/peer-room/{channel}/stop
+
+Auth: any key
+Effect: Increments the channel's stop watermark and cancels every currently running local Bot turn in the channel. Any in-flight Bot-to-Bot handoff triggered before the watermark is dropped.
+
+Path: `channel` channel name.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "channel": "general",
+  "stop_seq": 1,
+  "stopped": ["bot-0123456789abcdef"]
+}
+```
+
+Errors:
+
+- `400` invalid channel
+
+Events: `peers.changed`.
+
+### POST /v1/peer-room/{channel}
+
+Auth: any key
+Effect: The owner posts in a channel. Explicit `to` entries (`bot:<bot_id>` or paired Core instance id) and `@MemberName` mentions in `text` (plus `@all` / `@everyone` for owner messages) select which channel members respond. When no member is explicitly targeted, configured channels follow `reply_mode` (`mentions_only` wakes no Bot, `default_bot` wakes `default_bot_id`, `broadcast` wakes all channel members); unconfigured legacy channels keep peer-room broadcast to paired peers while leaving local Bots silent unless `@`-mentioned. Unaddressed remote peers in the channel receive a silent `context` copy without waking their Bots. Pure local channels (`peers` empty) work with Bot peering off and send no peer traffic.
+
+Request:
+
+```json
+{ "text": "@Mini is the nightly build done?", "to": ["fedcba9876543210fedcba9876543210"] }
 ```
 
 Response: `201`, the new message as in `GET /v1/peer-room/{channel}`.
 
 Errors:
 
-- `400` text of 1-8000 characters is required
-- `404` peer not found
-- `409` with `code` `peering_off`, or no peer is paired
+- `400` text of 1-8000 characters is required, or target is not a member of the channel
+- `404` bot or peer not found
+- `409` with `code` `peering_off` (when explicitly targeting a peer while peering is off), or no member available
 
 Events: `peers.changed`.
 
 ### POST /v1/peer/messages
 
 Auth: peer key
-Effect: A paired Core delivers a message. The sender is the Core the peer key belongs to; nothing in the body can claim another. A message id seen before is answered `202` again and stored once. A question starts this Core's Bot in its "Bot peers" chat; a reply closes the matching question and is told to the Bot chat that asked.
+Effect: A paired Core delivers a message. The sender is the Core the peer key belongs to; nothing in the body can claim another. A message id seen before is answered `202` again and stored once. A `question`, `status` or `proposal` starts this Core's Bot in its "Bot peers" chat (with recent synced channel messages as quoted context data); a `reply` closes the matching question and is told to the Bot chat that asked; a `context` message stores into the receiver's copy of the channel without starting a Bot turn.
 
 Request:
 
 ```json
-{ "id": "0123abcd-0123456789abcdef01234567", "channel": "general", "kind": "question", "text": "What are you working on?", "reply_to": "", "hop": 1, "chain": ["0123456789abcdef0123456789abcdef"], "sent_at": "2026-10-14T08:00:00Z", "author": "bot", "to": ["fedcba9876543210fedcba9876543210"] }
+{ "id": "0123abcd-0123456789abcdef01234567", "channel": "general", "kind": "question", "text": "What are you working on?", "reply_to": "", "hop": 1, "chain": ["0123456789abcdef0123456789abcdef"], "sent_at": "2026-10-14T08:00:00Z", "author": "bot", "bot_name": "Studio Bot", "to": ["fedcba9876543210fedcba9876543210"] }
 ```
 
 - `to` (optional): the instance ids the sender addressed, at most 32 kept; omitted for everyone. An answer is always taken as addressed to the Core that asked.
-- `id`: 8–80 lowercase letters, digits or dashes, unique per sending Core. `kind`: `question`, `status`, `proposal` or `reply` (with `reply_to`). `hop`: 1–2. `chain`: instance ids the question passed through. `author`: `bot` or `owner`.
+- `id`: 8–80 lowercase letters, digits or dashes, unique per sending Core. `kind`: `question`, `status`, `proposal`, `reply` (with `reply_to`) or `context` (silent sync, no Bot turn). `hop`: 1–2. `chain`: instance ids the question passed through. `author`: `bot` or `owner`. `bot_name` (optional): name of the local Bot that authored the message.
 
 Response: `202`
 

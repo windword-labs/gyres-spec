@@ -62,7 +62,7 @@ Sent once when the stream opens, before any other frame.
   "version": "1.4.0",
   "instance_id": "0123456789abcdef0123456789abcdef",
   "storage_space": { "data": "ok", "home": "low" },
-  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed", "skills.changed"]
+  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed", "skills.changed", "open_artifact.open", "open_artifact.wake_draft"]
 }
 ```
 
@@ -234,6 +234,22 @@ A run asked the owner a question (`ask_user_question`, or an external agent requ
 
 Refetch: `GET /v1/sessions/{id}/user-questions`. A client already on the run stream also gets `user_question`.
 
+### session.elicitation
+
+An MCP tool call in a live run requested interactive owner input (form or URL elicitation). The id matches `GET /v1/sessions/{id}/elicitations`.
+
+```json
+{
+  "type": "session.elicitation",
+  "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+  "elicitation_id": "6f1c2a40-7b3e-4d1a-9c20-1a2b3c4d5e70"
+}
+```
+
+- `elicitation_id` is the pending elicitation id.
+
+Refetch: `GET /v1/sessions/{id}/elicitations`. A client already on the run stream also gets `mcp_elicitation`.
+
 ### session.task
 
 What the conversation's run state, pending messages, or child agents show has changed, apart from run start and finish. Sent when the task receipt's id, state, reason, non-internal queued messages, or children change; when pause or resume changes the live run (including the end of a pausing operation); when the run starts or stops waiting for children; after a successful queue, edit, delete, or hold of a pending message; and when an external-agent start is stopped before the turn is accepted. A child's change is sent for the child and again for its parent. Optional: listed in `ready.publishes`.
@@ -402,6 +418,49 @@ Core's HTTPS state or settings changed: anything `GET /v1/tls` reports except th
 No `session_id`.
 
 Refetch: an administrator reads `GET /v1/tls`.
+
+### open_artifact.open
+
+The Open Artifact bridge asked to show an artifact for a conversation. Optional: listed in `ready.publishes`.
+
+```json
+{
+  "type": "open_artifact.open",
+  "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+  "artifact_id": "art_123",
+  "artifact_url": "open-artifact://artifact/art_123",
+  "proxy_url": "/v1/open-artifact/proxy/0123456789abcdef0123456789abcdef/a/art_123",
+  "title": "Quarterly Slides",
+  "auto_open": true
+}
+```
+
+- `session_id` is the conversation handle.
+- `artifact_id` and `artifact_url` identify the artifact.
+- `proxy_url` is a short-lived capability-token URL relative to Core.
+- `auto_open` reflects the plugin setting for automatically opening the embedded tab.
+
+Refetch: none; open `proxy_url` in the conversation's content panel when `auto_open` is true.
+
+### open_artifact.wake_draft
+
+An owner comment or Ask request from Open Artifact was routed to the chat composer because `wake_to_composer` is enabled. Optional: listed in `ready.publishes`.
+
+```json
+{
+  "type": "open_artifact.wake_draft",
+  "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+  "artifact_id": "art_123",
+  "artifact_url": "open-artifact://artifact/art_123",
+  "title": "Quarterly Slides",
+  "text": "[Artifact comment sent to agent]\nPlease update slide 2"
+}
+```
+
+- `session_id` is the conversation handle.
+- `text` is the owner's draft text to populate into the conversation composer without sending.
+
+Refetch: none; place `text` into the conversation's composer draft.
 
 ## Run events (GET /v1/sessions/{id}/events)
 
@@ -795,6 +854,56 @@ When the native wait is cancelled:
 - An external-agent question that is cancelled can instead send `source` as `""` and `answers` as `null`, with no `error`.
 
 Refetch: drop the open question. The list from `GET /v1/sessions/{id}/user-questions` no longer includes a resolved batch.
+
+### mcp_elicitation
+
+An MCP tool call requested interactive input from the owner (form mode or URL mode). Sent when the request opens, and sent again with `"url_completed": true` if a URL-mode server reports out-of-band completion while the card is still open.
+
+```json
+{
+  "type": "mcp_elicitation",
+  "elicitation": {
+    "id": "6f1c2a40-7b3e-4d1a-9c20-1a2b3c4d5e70",
+    "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+    "tool_call_id": "call_2",
+    "server_id": "docs",
+    "server_name": "Docs",
+    "tool_name": "create_ticket",
+    "mode": "form",
+    "message": "Enter ticket details",
+    "requested_schema": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "title": "Title" }
+      },
+      "required": ["title"]
+    },
+    "created": "2026-10-14T12:00:00Z"
+  }
+}
+```
+
+- `id` is the elicitation id (a UUID), matching `elicitation_id` on `session.elicitation`.
+- `mode` is `"form"` or `"url"`. In `"url"` mode, `url`, `url_host`, optional `elicitation_id`, and optional `url_completed` are present instead of `requested_schema`.
+
+Refetch: `GET /v1/sessions/{id}/elicitations` if this frame was missed. Respond with `POST /v1/sessions/{id}/elicitations/{eid}`.
+
+### mcp_elicitation_resolved
+
+A pending MCP elicitation ended because the owner responded (`"accept"`, `"decline"`, or `"cancel"`) or the parent tool call was cancelled or timed out (`"cancel"`).
+
+```json
+{
+  "type": "mcp_elicitation_resolved",
+  "id": "6f1c2a40-7b3e-4d1a-9c20-1a2b3c4d5e70",
+  "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+  "action": "accept"
+}
+```
+
+- `action` is `"accept"`, `"decline"`, or `"cancel"`.
+
+Refetch: drop the open elicitation. `GET /v1/sessions/{id}/elicitations` no longer includes it.
 
 ### goal_updated
 

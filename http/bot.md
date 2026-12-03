@@ -831,7 +831,7 @@ Request:
 - `title` (string, optional). Trimmed. Empty becomes `Background task`.
 - `prompt` (string, required). Trimmed. Empty is rejected. The body is one JSON object of at most 131072 bytes.
 - `SourceSessionID` (string, optional). Stored as sent and returned as `source_session_id`. Note the request key is `SourceSessionID` (any letter case), not `source_session_id`.
-- Other fields are ignored. This route cannot open a visible conversation.
+- Optional worker and worktree fields: `visible` (boolean), `project_id` (string), `cwd` (string), `agent` (string), `model` (string), `worktree` (boolean, provisions a Core-managed git worktree for the task; refused with `400` on folderless or non-git projects), `base_ref` (string), and `branch` (string). When any of these are provided, the task runs as a project/directory worker (visible when `visible: true`, unlisted otherwise). Other fields are ignored.
 
 Response: `202`
 
