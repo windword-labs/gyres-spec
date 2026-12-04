@@ -333,6 +333,7 @@ Response: `200`
           "kind": "merge",
           "title": "Ship the right panel",
           "item": { "id": "li_fedcba9876543210", "key": "DEM-1", "title": "Ship the right panel" },
+          "changes": [{ "url": "https://github.com/example/repo/pull/12", "kind": "pr", "number": 12, "state": "open" }],
           "prs": [{ "url": "https://github.com/example/repo/pull/12", "number": 12, "state": "open" }],
           "at": "2026-11-16T05:10:00Z"
         }
@@ -340,16 +341,26 @@ Response: `200`
       "working_count": 1,
       "last_activity": "2026-11-16T05:10:00Z"
     }
-  ]
+  ],
+  "link_kinds": {
+    "pr": {
+      "kind": "pr",
+      "label": "PR",
+      "waiting_label": "Waiting to Merge",
+      "closed_label": "PR closed",
+      "closed_hint": "PR closed without merging"
+    }
+  }
 }
 ```
 
 - `projects` lists the projects that have something waiting first (`attention_count` above 0), then the others, each group by `last_activity`, newest first. `id`, `name`, `folderless`, `available`, `bot_hidden`, `coordinator_session_id`, `running` and `run_state` are as in the `projects` of `GET /v1/bot`; hidden projects are included with `bot_hidden`.
+- `link_kinds`, present when one or more active plugins declare external link kinds, maps each kind slug (such as `pr`) to its client-facing metadata (`kind`, `label`, `labels`, `waiting_label`, `waiting_labels`, `closed_label`, `closed_labels`, `closed_hint`, `closed_hints`).
 - `attention_count` is the number of entries; `counts` splits it by kind, every kind present. `attention` lists them, at most 20 (the counts cover all of them), approvals first, then `owner`, `failed` and `merge`, each kind by `at`, newest first:
   - `approval`: a worker of the project (as in `GET /v1/projects/{project}/activity`) with `waiting_approval`, once per worker, with `task_id`, `executor` and the waiting `approval_ids` (see `GET /v1/approvals`); `at` is when the oldest of them was asked. A project chat (its Coordinator, a parallel or side chat) waiting on an approval is listed the same way without `task_id`, titled with the project's name. Each approval is listed once.
   - `owner`: an agenda item of the project that waits for the owner (`agenda_id`; `session_id` is its first conversation target, when it has one); `at` is when it started waiting.
   - `failed`: a list item whose linked worker failed after the item last got a status (the item is `in_progress` for it in `GET /v1/projects/{project}/list`), the newest such worker; giving the item a status again clears it. A failed worker that no list item links is not listed.
-  - `merge`: a list item that is `for_review` (`review_reason` `pr`, waiting to be merged) for its own open PRs, listed in `prs`; a parent that only takes the state from its child is not listed again, and an item given `for_review` by hand without an open PR is not listed. `session_id`, `task_id` and `executor` name its most recent linked worker, when there is one.
+  - `merge`: a list item that is `for_review` (`review_reason` `pr` or `change`, waiting on an open linked change) for its own open changes, listed in `changes` (with `kind` `pr` entries also mirrored in `prs` for backwards compatibility); a parent that only takes the state from its child is not listed again, and an item given `for_review` by hand without an open change is not listed. `session_id`, `task_id` and `executor` name its most recent linked worker, when there is one.
   - `title` is the worker's or the item's title. `item` (`id`, `key`, `title`) is the list item the entry belongs to or that links the worker. `session_id` is the conversation to open.
 - `working_count` is the project's `working_count` in `GET /v1/projects/{project}/activity` (unsettled workers and those waiting on an approval).
 - `last_activity` is the newest of the project's chats' last writes, its workers' `updated` and its list items' `updated_at`; absent when the project has none.
@@ -378,6 +389,15 @@ Response: `200`
   "project_id": "3f2a1c0e-6b7d-4e18-9c0a-1b2d3e4f5a6b",
   "prefix": "GYR",
   "library": "/data/projects/3f2a1c0e-6b7d-4e18-9c0a-1b2d3e4f5a6b/library",
+  "link_kinds": {
+    "pr": {
+      "kind": "pr",
+      "label": "PR",
+      "waiting_label": "Waiting to Merge",
+      "closed_label": "PR closed",
+      "closed_hint": "PR closed without merging"
+    }
+  },
   "items": [
     {
       "id": "li_0123456789abcdef",
@@ -387,10 +407,12 @@ Response: `200`
       "stored_status": "queued",
       "effective_status": "for_review",
       "review_reason": "pr",
+      "review_kind": "pr",
       "links": {
         "task_ids": ["bot_8d1f0a2b3c4d5e6f708192a3b4c5d6e7"],
         "session_ids": [],
         "library_files": ["reports/out.md"],
+        "changes": [{ "url": "https://github.com/example/repo/pull/12", "kind": "pr", "number": 12, "state": "open" }],
         "prs": [{ "url": "https://github.com/example/repo/pull/12", "number": 12, "state": "open" }]
       },
       "workers": [],
@@ -407,12 +429,14 @@ Response: `200`
 
 - `prefix` is the prefix new keys get: 2 to 5 capital letters, derived from the project's name until it is set (the initials of its Latin words, or the first three letters of one word, else `PRJ`). Keys are never reused.
 - `library` is the project's library path. `library_files` are relative to it, with `/`.
+- `link_kinds`, present when one or more active plugins declare external link kinds, maps each kind slug (such as `pr`) to its labels and hints (`kind`, `label`, `labels`, `waiting_label`, `waiting_labels`, `closed_label`, `closed_labels`, `closed_hint`, `closed_hints`).
 - `parent_id`, present on a child, is its parent's `id`. Items nest one level only.
-- `stored_status` is the status last given by hand or by the Coordinator: `queued`, `in_progress`, `for_review` (waiting to be merged), `done` or `archived`. `status_at` is when a status was last given, also when the same one is given again; `linked_at` when a link was last added. `completed_at` is present while the stored status is `done` or `archived` after `done`.
-- `effective_status` is derived from the linked work, with no review step, in this order: `archived` and `done` as stored; `done` (`done_reason` `merged`) when every linked PR is `merged` and no linked work runs; `in_progress` while linked work is queued, running or paused, waits on an approval (a worker's `waiting_approval`, or its agenda item waits for the owner), or failed (the worker's `status` says so); `for_review` (`review_reason` `pr`, waiting to be merged) when a linked PR is `open`; `in_progress` (`review_reason` `pr_closed`) when a linked PR is `closed` without merging and none is `open` (also when another one is `merged`); `done` (`done_reason` `completed`) when linked work completed; otherwise the stored status. Finished or failed work and PRs (merged ones included) count only when they are newer than `status_at` or were linked since then (links sent again unchanged do not count), so an item whose status was set by hand, for example sent back to `queued`, stays there until something new arrives. Library files do not move the status.
-- A parent with children: `children_total` and `children_done` count its children that are not archived. It is `done` when every child is and a child got its status, a link or finished work after the parent's `status_at` (a parent sent back after its children finished keeps its stored status), and otherwise, unless its stored status is `done` or `archived`, takes the most pressing of its own effective status and its children's (`for_review`, then `in_progress`, then `queued`, then `done`; with the child's `review_reason`).
+- `stored_status` is the status last given by hand or by the Coordinator: `queued`, `in_progress`, `for_review` (waiting on an external change or review), `done` or `archived`. `status_at` is when a status was last given, also when the same one is given again; `linked_at` when a link was last added. `completed_at` is present while the stored status is `done` or `archived` after `done`.
+- `links.changes` is the canonical list of external change links (`url`, optional `kind`, `number`, `repo`, `state`, `label`). For backwards compatibility, entries with `kind` `pr` are also projected into `links.prs` (always an array, empty when there are none).
+- `effective_status` is derived from the linked work, with no review step, in this order: `archived` and `done` as stored; `done` (`done_reason` `merged`) when every linked change is `merged` and no linked work runs; `in_progress` while linked work is queued, running or paused, waits on an approval (a worker's `waiting_approval`, or its agenda item waits for the owner), or failed (the worker's `status` says so); `for_review` (`review_reason` `pr` when the triggering change has `kind` `pr`, else `change`; `review_kind` names that kind) when a linked change is `open`; `in_progress` (`review_reason` `pr_closed` for `kind` `pr`, else `change_closed`; `review_kind` names that kind) when a linked change is `closed` without merging and none is `open` (also when another one is `merged`); `done` (`done_reason` `completed`) when linked work completed; otherwise the stored status. Finished or failed work and changes (merged ones included) count only when they are newer than `status_at` or were linked since then (links sent again unchanged do not count), so an item whose status was set by hand, for example sent back to `queued`, stays there until something new arrives. Library files do not move the status.
+- A parent with children: `children_total` and `children_done` count its children that are not archived. It is `done` when every child is and a child got its status, a link or finished work after the parent's `status_at` (a parent sent back after its children finished keeps its stored status), and otherwise, unless its stored status is `done` or `archived`, takes the most pressing of its own effective status and its children's (`for_review`, then `in_progress`, then `queued`, then `done`; with the child's `review_reason` and `review_kind`).
 - `workers` has one row per linked task Core still knows, shaped as in `GET /v1/projects/{project}/activity`. A standalone Task between attempts has no `session_id` and the status of its last outcome.
-- PR states are what was last sent, or what Core found on GitHub: on a read, PRs stored as `open` are looked up again in the background (a short shared cache; never PRs stored `merged` or `closed`) with the host's own GitHub access (a logged-in `gh` CLI, else `GITHUB_TOKEN` / `GH_TOKEN`, else unauthenticated for public repositories; `github.com` or a GitHub Enterprise host `gh` is logged into). A merge or close found is published as `project_list.changed` and written back on the next read, as if the URL had been linked again with that state. The read never waits for GitHub; a failed lookup keeps the stored state.
+- External change states are what was last sent, or what an active plugin resolved in the background: on a read, each change stored as `open` whose `kind` matches an active plugin's link kind is looked up again in the background (a short shared cache; never links stored `merged` or `closed`; no lookup runs when no active plugin handles that kind). A merge or close found is published as `project_list.changed` and written back on the next read, as if the URL had been linked again with that state. The read never waits for the plugin; a failed lookup keeps the stored state. By default the bundled `github-pr` plugin handles `kind` `pr` using the host's own GitHub access (a logged-in `gh` CLI, else `GITHUB_TOKEN` / `GH_TOKEN`, else unauthenticated for public repositories; `github.com` or a GitHub Enterprise host `gh` is logged into).
 
 Errors:
 
@@ -442,7 +466,7 @@ Request:
 
 - The body is one JSON object of at most 256 KiB. `title` is required, at most 200 characters; runs of whitespace become one space. `note` is optional, at most 2000 characters.
 - `parent_id` is the id or key of a top-level item.
-- `links` (and `add_links`, which means the same here) name the work: `task_ids` of Tasks Core knows (a Bot task's id or a standalone Task's), `session_ids` of existing conversations, `library_files` relative to the library or absolute inside it, and `prs` with an `http(s)` `url`, an optional `number`, `repo` and `state` (`open`, `merged`, `closed`). At most 20 of each.
+- `links` (and `add_links`, which means the same here) name the work: `task_ids` of Tasks Core knows (a Bot task's id or a standalone Task's), `session_ids` of existing conversations, `library_files` relative to the library or absolute inside it, and `changes` with an `http(s)` `url`, an optional `kind` (lowercase slug such as `pr`), `number`, `repo`, `state` (`open`, `merged`, `closed`) and `label`. Legacy `prs` is also accepted as `changes` with `kind` `pr`. At most 20 of each.
 
 Response: `201` the item as `GET` lists it.
 
@@ -497,7 +521,7 @@ Request:
 ```
 
 - `title`, `note`, `parent_id` (`""` makes it top-level) and `stored_status` as in `POST`. An item that has children cannot get a parent. Giving a status always sets `status_at`, also when it is the same status. Archiving an item makes its children that are not archived top-level items.
-- `add_links` appends what is new; a PR whose `url` is linked already takes the sent `number`, `repo` and `state`. `links` replaces all links.
+- `add_links` appends what is new; a change (or legacy PR) whose `url` is linked already takes the sent `kind`, `number`, `repo`, `state` and `label`. `links` replaces all links.
 
 Response: `200` the item as `GET` lists it, archived or not.
 
