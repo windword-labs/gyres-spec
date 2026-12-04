@@ -17,6 +17,7 @@ A successful body is `application/json`. An error body is `{"error":"<message>",
 - `bot_provider_id` and `bot_model` (strings, always present) are the Bot model: the model of the main chat and each channel kind's current chat (including chats `/new` creates) and of the side chats branched from them. Both `""` means the Settings default, then the first model Core can use. Their own saved model is not used; `PUT /v1/sessions/{id}/settings` in one of them sets this pair. Any other conversation, a chat `/new` set aside included, runs on its own setting (see `unified_chats`). A project's Coordinator chats (with `project_id`) run on that project's Coordinator model, its lead Bot's Bot model (`coordinator_model` on the project), when set, else on the Settings default, never on this pair; `PUT /v1/sessions/{id}/settings` there changes the lead's models, and an empty choice clears them. An external-agent pair is ignored as if it were unset. The first Core start after Bot models were merged fills an empty pair once from the main chat's saved model, else from the old `channel_provider_id`/`channel_model`, which are then dropped.
 - `bot_reasoning_effort` and `task_reasoning_effort` (strings, always present) are the reasoning effort of the Bot model and of the task model. `""` is the model's default (no effort is sent). A task without a task model takes the Bot model with its effort. The first Core start after efforts were added copies the main chat's saved effort to an empty `bot_reasoning_effort` once, when that saved setting names the Bot model.
 - `task_provider_id` and `task_model` (strings, always present) choose the model for a new background task. Both `""` means the Bot model, then Core's default model resolution. A non-empty pair is pinned for every new task: the fallback chain is not used. A pair that names an external agent is ignored at task creation as if it were unset.
+- `supervisor_provider_id`, `supervisor_model`, and `supervisor_reasoning_effort` (strings, always present on `/v1/bot`) choose an optional patrol model for the primary Bot's background supervisor turns. When unset (both provider and model `""`), the supervisor falls back to the Bot model, then the task model, then Core's default model. External-agent provider ids are refused on save and ignored if present.
 - `system_prompt` (string) is the prompt every conversation that runs as the Bot receives (the pinned chats, the chats `/new` set aside and their lanes, and the supervisor; the current Coordinator appends its section). A plain conversation never gets it, configured or not (#2477, docs/bots.md "Plain conversations"). The string is a fixed introduction, then ` Your name is <name>.` when the name is non-empty, then a space and the description when that is non-empty, then a fixed style section. Memory is not part of this string.
 - `chats` (array) is every Bot chat, oldest first. See Chats.
 - `channel_chats` (object) maps a kind (`feishu`, `discord`) to the session id of the chat that kind talks to now. Kinds with no chat yet are absent. `{}` when none are bound.
@@ -134,7 +135,8 @@ The agenda is work the Bot supervises: what the owner delegated to it or asked i
 - `stage` (string) is where the work stands and the next planned step, at most 1,000 characters. Omitted when empty.
 - `last_reported` (string) is what the owner was last told, at most 1,000 characters. Omitted when empty.
 - `next_check_at` (string, UTC `YYYY-MM-DDTHH:MM:SSZ`) is the item's next follow-up. Omitted when unset.
-- `precheck` (object) is present when set: `project_id` (a registered Project), and exactly one of `command` or `url` (`http` or `https`), each at most 2,000 bytes. A `command` runs in `project_id`'s folder, else in the working directory of the item's first target that has one; an item whose command has neither is refused. Core adds `every_seconds` (how far a check that found nothing new moves `next_check_at`; omitted for the default of 15 minutes), `last_hash` (the output's SHA-256 when the supervisor last looked), `skips` (checks since then that found nothing new) and `checked_at`, each omitted until set.
+- `precheck` (object) is present when set: `project_id` (a registered Project), and exactly one of `command` or `url` (`http` or `https`), each at most 2,000 bytes. A `command` runs in `project_id`'s folder, else in the working directory of the item's first target that has one (or the item's project folder); an item whose command has none is refused. Optional fields: `max_every_seconds` (bounded exponential backoff cap in seconds; consecutive unchanged checks double the wait up to this cap and reset on change), `max_skips` (staleness ceiling by consecutive unchanged check count), `max_silent_seconds` (staleness ceiling by unchanged duration in seconds), `non_empty` (boolean; rejects empty, whitespace-only, `{}` or `[]` outputs), `expect` (required substring, up to 500 bytes), and `reject` (disallowed degraded/error substring, up to 500 bytes). Core adds `every_seconds` (how far a check that found nothing new moves `next_check_at`; omitted for the default of 15 minutes), `last_hash` (the output's SHA-256 when the supervisor last looked), `skips` (checks since then that found nothing new), `unchanged_since` and `checked_at`, each omitted until set.
+- `verify` (object) is present when set: optional completion gate `{project_id?, command?, require_targets_settled?}` requiring at least `command` or `require_targets_settled: true`. Owner turns may freely set, update or remove `verify`; non-owner turns may add or tighten it when absent, never remove it, relax `require_targets_settled`, or change an existing `command` or `project_id`. Before non-owner completion can mark the item `completed`, Core verifies that all targets are settled without active runs, pending approvals or unresolved error/blocked states (when `require_targets_settled` is true) and runs `command` under the controlled project/target scope and unattended approvals requiring exit code 0; a failure refuses completion and returns the failure reason.
 - `auto_steps` (int) counts the advances made without the owner since the owner last resumed the item. `max_auto_steps` (int, 1 through 50) is its limit; a new item gets the default.
 - `daily_tokens` (int) is a daily token limit: the tokens the item's target conversations and Tasks used since local midnight, plus the supervisor's own (its current and kept sessions). Omitted when unset.
 - `idle_wakes` (int) counts the follow-ups (`next_check_at` falling due) that woke the supervisor since it last advanced the item or the owner resumed it. Omitted when 0.
@@ -149,11 +151,11 @@ Core runs the agenda in the background in one hidden Bot session, the supervisor
 
 Each `bot_task` create or send of the supervisor names the item it advances and counts one `auto_steps`; a send reaches only the item's targets and is refused while the owner is active in that conversation (a live run the owner started, or an owner message in the last 3 minutes). At `max_auto_steps`, or when `daily_tokens` is used up, Core refuses, sets `waiting_owner` and tells the owner itself. A follow-up that would wake the supervisor counts too: once `idle_wakes` reaches `max_auto_steps` (follow-ups without an advance), or `daily_tokens` is used up, Core sets `waiting_owner` and tells the owner instead of waking it.
 
-The supervisor's single wake (source `bot_supervisor`, see the runs reference) follows the earliest `next_check_at` of the active items. When it fires, each due item's pre-check runs first: an unchanged output moves the item on by `every_seconds` without a model request. A command pre-check runs unattended: a command that only reads files (one of `cat`, `head`, `tail`, `ls`, `wc`, `stat`, `pwd`, written as plain words without shell syntax) runs without approval; `git` is not among them, since a repository can configure programs that even its reading commands run; any other needs a grant or the unattended `allow` policy. A pre-check that fails wakes the supervisor with the failure in the event's `error`.
+The supervisor's single wake (source `bot_supervisor`, see the runs reference) follows the earliest `next_check_at` of the active items. When it fires, each due item's pre-check runs first: an unchanged valid output moves the item on by `every_seconds` (doubling up to `max_every_seconds` when configured) without a model request, unless `max_skips` or `max_silent_seconds` is reached, in which case Core wakes the supervisor with a `check_due` event marked `stale: true`. A command pre-check runs unattended: a command that only reads files (one of `cat`, `head`, `tail`, `ls`, `wc`, `stat`, `pwd`, written as plain words without shell syntax) runs without approval; `git` is not among them, since a repository can configure programs that even its reading commands run; any other needs a grant or the unattended `allow` policy. A pre-check that fails — including a 2xx response or zero-exit command that violates `non_empty`, `expect`, or `reject` — wakes the supervisor with the failure in the event's `error` without replacing `last_hash`.
 
-The supervisor reaches the owner only through its outbox: the message is recorded in the item's Bot chat (the main chat when that chat is gone), as a delivered record like a scheduled result, and posted to at most one channel (see Notices): the item's `reply` channel, else the one `notify_target` names. An `escalate` message also sets `waiting_owner`; a `complete` one completes the item and sets `last_reported`. Messages are kept in `<data>/bot/outbox.json` until delivered, so a restart finishes a delivery without recording or posting it twice; a post interrupted mid-send is not retried.
+The supervisor reaches the owner only through its outbox: the message is recorded in the item's Bot chat (the main chat when that chat is gone), as a delivered record like a scheduled result, and posted to at most one channel (see Notices): the item's `reply` channel, else the one `notify_target` names. An `escalate` message also sets `waiting_owner`; a `complete` one first enforces any `verify` contract on the item and, on success, completes the item and sets `last_reported` (on failure, completion is refused and nothing is sent). Messages are kept in `<data>/bot/outbox.json` until delivered, so a restart finishes a delivery without recording or posting it twice; a post interrupted mid-send is not retried.
 
-A supervisor run that sends nothing through the outbox leaves one display-only row at the end of the main chat: a user-role record with `metadata.internalMessage` `supervisorNotice` and `metadata.supervision` (`runId`, `supervisorSessionId`, and when known `agendaIds`, `targetSessionIds`, `triggers`, `tools`, `status`, `inputTokens`, `outputTokens`, `startedAt`, `finishedAt`; `summary` may be empty). The row never reaches the model and starts no turn; its text is only for a client that does not know it. Clients show consecutive rows as one line and open the runs through `GET /v1/bot/supervisor/runs`.
+A supervisor run that sends nothing through the outbox leaves one display-only row at the end of the main chat: a user-role record with `metadata.internalMessage` `supervisorNotice` and `metadata.supervision` (`runId`, `supervisorSessionId`, and when known `providerId`, `model`, `agendaIds`, `targetSessionIds`, `triggers`, `tools`, `status`, `inputTokens`, `outputTokens`, `startedAt`, `finishedAt`; `summary` may be empty). The row never reaches the model and starts no turn; its text is only for a client that does not know it. Clients show consecutive rows as one line and open the runs through `GET /v1/bot/supervisor/runs`.
 
 In a Bot chat turn the owner started, a `bot_task` `send` that succeeds into a target of a `waiting_owner` item also resumes that item (`active`, `auto_steps` 0) and wakes the supervisor, as resuming it does. A turn the owner did not start, and the supervisor, never resume an item this way.
 
@@ -325,8 +327,8 @@ Request:
 - `name` (string, required). Trimmed. Empty or whitespace-only is rejected. The body is one JSON object of at most 65536 bytes.
 - Bot names are unique: a name another Bot of the list already has is rejected (`409`, code `bot_name_taken`). Names compare after trimming and Unicode case folding, so `Writer`, `writer` and ` WRITER ` are the same name; scripts without case, such as Chinese, compare as written. Every Bot counts, the primary included, under the name `GET /v1/bots` shows (`Gyres Bot` before the primary's first save). Saving a Bot under its own current name, in any case, is accepted, also when Bots shared that name before this rule; such names are not changed by Core.
 - `description` (string). Trimmed. Omitted is `""` and clears a description already saved. Send the current description back when a save should keep it.
-- `task_provider_id` and `task_model` (strings). Omit both to leave the task model unchanged. Send both as `""` to clear it. Send both non-empty to pin it. Any other combination is rejected, including one empty and one non-empty. The same rule applies to `bot_provider_id` and `bot_model`.
-- `bot_reasoning_effort` and `task_reasoning_effort` (strings, optional). Omitted keeps the effort while the model stays the same and clears it when the same body changes that model. `""` is the model's default. A non-empty value must be one of the model's `reasoning_efforts` (`GET /v1/models`) and needs that model set.
+- `task_provider_id` and `task_model` (strings). Omit both to leave the task model unchanged. Send both as `""` to clear it. Send both non-empty to pin it. Any other combination is rejected, including one empty and one non-empty. The same rule applies to `bot_provider_id` and `bot_model`, and (on the primary Bot) to `supervisor_provider_id` and `supervisor_model`.
+- `bot_reasoning_effort`, `task_reasoning_effort`, and `supervisor_reasoning_effort` (strings, optional). Omitted keeps the effort while the model stays the same and clears it when the same body changes that model. `""` is the model's default. A non-empty value must be one of the model's `reasoning_efforts` (`GET /v1/models`) and needs that model set.
 - `notify_target` (string, optional): `last_active`, `app_only`, or a channel kind of this Core. Omitted keeps the stored value.
 - `idle_nudge_minutes` (int, optional): 0 through 1440; `0` turns idle reminders off. Omitted keeps the stored value.
 - `avatar` (object or `null`, optional): `{"set": "planets", "id": <planet>}` chooses the Bot's avatar (see Bot list); `null` returns it to the default. Omitted keeps it. A `default` key in it is ignored: sending a default back stores it as chosen. Any other set, planet or value is rejected and nothing is saved.
@@ -340,7 +342,8 @@ Errors:
 - `400` bot name is required. Also for a body that is not JSON or is larger than 65536 bytes.
 - `400` task_provider_id and task_model must be set together
 - `400` bot_provider_id and bot_model must be set together
-- `400` unknown or unavailable model (a Bot model that is not available now)
+- `400` supervisor_provider_id and supervisor_model must be set together
+- `400` unknown or unavailable model (a Bot or supervisor model that is not available now)
 - `400` unsupported reasoning_effort for this model
 - `400` reasoning_effort needs a model
 - `400` Bot conversations run on a configured provider, not an external agent
@@ -906,6 +909,8 @@ Response: `200`
     {
       "run_id": "turn_6f1c…",
       "supervisor_session_id": "2026-11-15T12-13-10_aca8…",
+      "provider_id": "provider-a",
+      "model": "model-fast",
       "status": "completed",
       "started_at": "2026-11-15T12:13:10.296Z",
       "finished_at": "2026-11-15T12:13:10.395Z",
@@ -928,7 +933,7 @@ Response: `200`
 }
 ```
 
-A run is one turn of the supervisor session (or of a rotated one Core still keeps); `run_id` is that turn's id (`turn.id` on its records). `status` is the turn's (`running` while it runs). `triggers` are the kinds of the inbox events it took (`run_settled`, `task_attention`, `check_due`, `owner_resumed`); `agenda_ids` and `target_session_ids` the items they name and those items' target conversations; `tools` the tool calls in order. `summary` is the stage the run recorded with `bot_agenda`, else the last thing it said, at most 240 characters. `outbox` is true when it told the owner with `bot_outbox`. `target_tasks` are the Bot tasks and Tasks its events, items and `bot_task` calls name that Core still knows: `title`, and `session_id`, the conversation to open (a Bot task's, or a Task's latest attempt; omitted when there is none). `hidden` is true for a hidden Bot task's conversation, which is not in the conversation list and opens as a Bot task. `[]` when none, and for a pruned run. `origin_session_ids` are the Bot chats (main, channel, side or Coordinator chat) whose agenda items the run took up, each item's `origin_session_id` as the agenda has it now; `[]` when none (a run about no item, or items no longer in the agenda). A run whose supervisor session was deleted after rotation comes from its main-chat notice row (see Supervisor) with `pruned: true`; runs that left no row are gone then. `next_before` is present when older runs remain.
+A run is one turn of the supervisor session (or of a rotated one Core still keeps); `run_id` is that turn's id (`turn.id` on its records). `provider_id` and `model` (omitted when unknown) name the model that answered the run. `status` is the turn's (`running` while it runs). `triggers` are the kinds of the inbox events it took (`run_settled`, `task_attention`, `check_due`, `owner_resumed`); `agenda_ids` and `target_session_ids` the items they name and those items' target conversations; `tools` the tool calls in order. `summary` is the stage the run recorded with `bot_agenda`, else the last thing it said, at most 240 characters. `outbox` is true when it told the owner with `bot_outbox`. `target_tasks` are the Bot tasks and Tasks its events, items and `bot_task` calls name that Core still knows: `title`, and `session_id`, the conversation to open (a Bot task's, or a Task's latest attempt; omitted when there is none). `hidden` is true for a hidden Bot task's conversation, which is not in the conversation list and opens as a Bot task. `[]` when none, and for a pruned run. `origin_session_ids` are the Bot chats (main, channel, side or Coordinator chat) whose agenda items the run took up, each item's `origin_session_id` as the agenda has it now; `[]` when none (a run about no item, or items no longer in the agenda). A run whose supervisor session was deleted after rotation comes from its main-chat notice row (see Supervisor) with `pruned: true`; runs that left no row are gone then. `next_before` is present when older runs remain.
 
 Errors:
 
@@ -1451,3 +1456,159 @@ Response: `200` the instance object, with no `registration`.
 Errors: `404` unknown channel instance, `404` no registration flow for this channel.
 
 Events: none.
+
+## Inbound webhooks
+
+Inbound webhooks let external services push events directly to Core over HTTP/HTTPS or an owner-managed reverse proxy/tunnel without polling. No inbound endpoints are open by default; an administrator creates each endpoint explicitly.
+
+Each endpoint has its own isolated secret (`gyw_…`). That secret works only on `POST /v1/webhooks/{id}` and is refused with `403` on every other route. Conversely, `POST /v1/webhooks/{id}` refuses every access key, peer key, hook token, and host credential with `403`. Secrets are returned once on create and rotate, never on list or update, and are stripped from export packages (imported endpoints stay disabled until rotated).
+
+Every inbound webhook object:
+
+- `id` (string): `wh_` plus 16 lowercase hex characters.
+- `name` (string): display label (1–100 characters).
+- `enabled` (bool): disabled endpoints refuse deliveries with `403`.
+- `target` (string): `supervisor` (enqueue into the Bot supervisor inbox) or `task` (trigger an attempt of a standalone Task).
+- `agenda_id` (string, optional): when `target` is `supervisor`, the supervision agenda item to associate with deliveries; omitted when unbound.
+- `task_id` (string, optional): when `target` is `task`, the standalone Task id to advance.
+- `auth_mode` (string): `hmac_or_bearer` (default), `hmac`, or `bearer`.
+- `has_secret` (bool): true when an active secret is stored; false after an import until rotated.
+- `inbound_path` (string): `/v1/webhooks/<id>`.
+- `created_at` and `updated_at` (strings, UTC RFC3339).
+- `last_delivery_at` (string, UTC RFC3339, optional) and `delivery_count` (int, optional): delivery counters.
+
+### GET /v1/bot/webhooks
+
+Auth: admin
+Effect: Lists configured inbound webhook endpoints without their secrets. Sends `Cache-Control: no-store`. Changes nothing.
+
+Request: no body.
+
+Response: `200` `{"webhooks": [...]}`. When the stored file was damaged at startup, includes `"error"`.
+
+Errors:
+
+- `403` administrator key required (first user only)
+- `503` inbound webhooks are not available
+
+Events: none.
+
+### POST /v1/bot/webhooks
+
+Auth: admin
+Effect: Creates an inbound webhook endpoint, generates its per-endpoint secret, saves the configuration, and returns the secret once. Sends `Cache-Control: no-store`.
+
+Request:
+
+```json
+{
+  "name": "GitHub CI",
+  "target": "supervisor",
+  "agenda_id": "ag_1a2b3c4d5e6f7081",
+  "auth_mode": "hmac_or_bearer",
+  "enabled": true
+}
+```
+
+`target` defaults to `supervisor`; `auth_mode` defaults to `hmac_or_bearer`; `enabled` defaults to `true`. For `target: "task"`, supply `task_id` naming an existing standalone Task and omit `agenda_id`.
+
+Response: `201` `{"webhook": {...}, "secret": "gyw_..."}`.
+
+Errors:
+
+- `400` invalid webhook request, unknown `agenda_id` or `task_id`, non-standalone Task, invalid `target` or `auth_mode`, or endpoint limit reached (50)
+- `403` administrator key required (first user only)
+- `503` inbound webhooks are not available
+
+Events: `bot.changed`.
+
+### PUT /v1/bot/webhooks/{id}
+
+Auth: admin
+Effect: Updates an inbound webhook endpoint's name, target binding, authentication mode, or enabled switch. Enabling an endpoint without an active secret (such as after import) is refused until rotated. Sends `Cache-Control: no-store`.
+
+Request: JSON object with any subset of `name`, `enabled`, `target`, `agenda_id`, `task_id`, and `auth_mode`.
+
+Response: `200` `{"webhook": {...}}` (never includes `secret`).
+
+Errors:
+
+- `400` invalid update or enabling without an active secret
+- `403` administrator key required (first user only)
+- `404` webhook not found
+- `503` inbound webhooks are not available
+
+Events: `bot.changed`.
+
+### DELETE /v1/bot/webhooks/{id}
+
+Auth: admin
+Effect: Revokes and deletes an inbound webhook endpoint immediately. Sends `Cache-Control: no-store`.
+
+Request: no body.
+
+Response: `200` `{"deleted": true, "id": "wh_..."}`.
+
+Errors:
+
+- `403` administrator key required (first user only)
+- `404` webhook not found
+- `503` inbound webhooks are not available
+
+Events: `bot.changed`.
+
+### POST /v1/bot/webhooks/{id}/rotate
+
+Auth: admin
+Effect: Replaces the endpoint's secret with a newly generated one, immediately invalidating the previous secret, and returns the new secret once. Sends `Cache-Control: no-store`.
+
+Request: no body.
+
+Response: `200` `{"webhook": {...}, "secret": "gyw_..."}`.
+
+Errors:
+
+- `403` administrator key required (first user only)
+- `404` webhook not found
+- `503` inbound webhooks are not available
+
+Events: `bot.changed`.
+
+### POST /v1/webhooks/{id}
+
+Auth: none (endpoint-isolated Bearer secret and/or HMAC-SHA256 signature only; never accepts access keys, peer keys, hook tokens, or host credentials)
+Effect: Verifies the endpoint's own credential against the raw request body (at most 256 KiB), extracts an idempotency key (`X-GitHub-Delivery`, `Idempotency-Key`, or a 5-minute window SHA-256 fallback), persists the deduplicated delivery, scrubs secrets and wraps the clipped payload inside untrusted external data boundaries, and returns `202` immediately without waiting for any model turn.
+
+Supported authentication headers (constant-time verified according to `auth_mode`):
+
+- `Authorization: Bearer <secret>` (when `auth_mode` is `bearer` or `hmac_or_bearer`)
+- `X-Hub-Signature-256: sha256=<hex>` — HMAC-SHA256 of the raw body using `<secret>` (when `auth_mode` is `hmac` or `hmac_or_bearer`)
+- `X-Gyres-Signature-256: sha256=<hex>` — HMAC-SHA256 of the raw body, or of `<X-Gyres-Timestamp>.<raw body>` when `X-Gyres-Timestamp` (Unix seconds or RFC3339, within ±5 minutes) is present
+
+Request: arbitrary payload up to 256 KiB. Optional metadata headers: `X-GitHub-Delivery`, `Idempotency-Key`, `X-GitHub-Event`, `X-Gyres-Event`, `X-Event-Type`, `X-Gyres-Timestamp`.
+
+Response: `202`
+
+```json
+{
+  "accepted": true,
+  "duplicate": false,
+  "delivery_id": "deliv-1",
+  "target": "supervisor",
+  "agenda_id": "ag_1a2b3c4d5e6f7081"
+}
+```
+
+When `target` is `task`, `task_id` is included instead of `agenda_id`. Duplicate deliveries return `202` with `"duplicate": true`. For `supervisor` targets, concurrent deliveries while a supervisor turn is running coalesce in the durable inbox. For `task` targets, an attempt is launched asynchronously under unattended permissions; if the Task already has a running attempt, single-concurrency rules record a skip without starting a concurrent attempt.
+
+Errors:
+
+- `401` invalid signature, missing/invalid endpoint secret, or `X-Gyres-Timestamp` outside the ±5 minute replay window
+- `403` Core access key or token presented, endpoint disabled, or endpoint has no active secret
+- `404` webhook not found
+- `405` method other than `POST`
+- `409` bound standalone Task is no longer available
+- `413` body exceeds 256 KiB
+- `503` tasks are not available (for `task` targets)
+
+Events: `bot.changed` (on non-duplicate delivery).

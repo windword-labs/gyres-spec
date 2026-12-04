@@ -450,6 +450,7 @@ An owner comment or Ask request from Open Artifact was routed to the chat compos
 {
   "type": "open_artifact.wake_draft",
   "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+  "draft_id": "oad_0123456789ab",
   "artifact_id": "art_123",
   "artifact_url": "open-artifact://artifact/art_123",
   "title": "Quarterly Slides",
@@ -458,9 +459,10 @@ An owner comment or Ask request from Open Artifact was routed to the chat compos
 ```
 
 - `session_id` is the conversation handle.
+- `draft_id` is the pending draft under `GET /v1/sessions/{id}/open-artifact/wake-drafts`.
 - `text` is the owner's draft text to populate into the conversation composer without sending.
 
-Refetch: none; place `text` into the conversation's composer draft.
+Refetch: `GET /v1/sessions/{id}/open-artifact/wake-drafts`; place each `text` into the conversation's composer draft once and `DELETE /v1/sessions/{id}/open-artifact/wake-drafts/{draft_id}` after it is accepted. Never start a turn from this event.
 
 ## Run events (GET /v1/sessions/{id}/events)
 
@@ -494,7 +496,7 @@ Every stored frame's `data` is one JSON object with a `type`. The opening frame 
 - `usage` is `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, and optional `cache_usage_reported`.
 - `turn` is omitted when the row is not on a journal turn. `status` is `running` until the turn finishes, then `completed`, `failed`, `cancelled`, or `interrupted`. `finished_at` is omitted while running.
 - `shared` is `true` on rows a side lane shares with the main conversation. Omitted otherwise.
-- `metadata`, when present, may include `skill` (`name`), `authorId`, `authorParticipantId`, `targetParticipantIds`, `dispatchId`, `backgroundTrigger` (`kind`, `triggerId`, optional `label`), `internalMessage`, `contextEpoch`, `contextUpdateKey`, `importedFrom` (`terminal` when the row was copied from a terminal session), `source` (`bot`, `schedule`, `peer`, or `plugin:<name>`), `targetSessionId` (the conversation a Bot notice is about), and `report` (`kind`, optional `step`, `title`, and `needs_decision` for Core-written system reports and peer questions). `internalMessage` is `subAgentCompletion`, `turnAborted`, `dateStampReminder`, `goalContinuation`, `contextUpdate`, `coreMessage`, or `botTaskResult`.
+- `metadata`, when present, may include `skill` (`name`), `authorId`, `authorParticipantId`, `targetParticipantIds`, `dispatchId`, `backgroundTrigger` (`kind`, `triggerId`, optional `label`), `internalMessage`, `contextEpoch`, `contextUpdateKey`, `importedFrom` (`terminal` when the row was copied from a terminal session), `source` (`bot`, `schedule`, `peer`, or `plugin:<name>`), `targetSessionId` (the conversation a Bot notice is about), and `report` (`kind`, optional `step`, `title`, `conversation_title`, and `needs_decision` for Core-written system reports and peer questions). `internalMessage` is `subAgentCompletion`, `turnAborted`, `dateStampReminder`, `goalContinuation`, `contextUpdate`, `coreMessage`, or `botTaskResult`.
 
 `stop_reason` on an assistant message is `end_turn`, `tool_use`, `max_tokens`, `error`, or `aborted`. `failure`, when an error string is present, is `{ "code", "message", "http_status", "details" }`. `http_status` and `details` are omitted when empty. `code` is a safe classification such as `request_failed`, `rate_limited`, `timeout`, or `connection_failed`.
 

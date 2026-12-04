@@ -378,6 +378,8 @@ Response: `200`
 - `reply_mode`: `mentions_only` (default; unmentioned Bots stay silent), `default_bot` (routes unmentioned posts to `default_bot_id`), or `broadcast` (routes unmentioned posts to every channel member).
 - `configured`: true when membership or `reply_mode` has been explicitly saved on the channel.
 - `running_bots`: local Bot ids currently running a turn in this channel.
+- `pending_approvals`: count of pending approval requests belonging to this channel's local Bot sessions or its active peer-answering turn; omitted when zero.
+- `peer_answer`: when this Core's Bot is currently answering an incoming peer question in this channel, `{ "session_id", "message_id", "peer_id", "peer_name" }` so clients can surface approvals or questions from that turn in place; omitted otherwise.
 - `last_text` (at most 160 characters), `last_author` (the local Bot's name or peer Core's name), `last_bot_id` (when a local Bot wrote it), `last_author_kind` (`bot` or `owner`) and `last_mine` (written by this Core; omitted when false) describe the last message; all are omitted for an empty channel.
 - `last_mention_at`: when the last message addressed to this Core arrived (see `to` below); omitted when none is kept.
 
@@ -477,6 +479,8 @@ Response: `200`
 - `hop` and `chain`: handoff depth and member chain for Bot-to-Bot handoffs (capped at 3 hops).
 - `running_bots`: local Bot ids currently running a turn in this channel.
 - `bot_sessions`: map of local Bot id to its hidden channel session id, used to inspect pending approvals or questions belonging to channel members.
+- `peer_answer`: when this Core's Bot is currently answering an incoming peer question in this channel, `{ "session_id", "message_id", "peer_id", "peer_name" }`; omitted otherwise.
+- `pending_approvals`: count of pending approval requests belonging to this channel's local Bot sessions or active peer-answering turn; omitted when zero.
 
 Errors:
 

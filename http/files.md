@@ -664,6 +664,58 @@ Errors: none beyond authentication.
 
 Events: none.
 
+### GET /v1/sessions/{id}/open-artifact/wake-drafts
+
+Auth: any key
+Effect: Lists pending Open Artifact `wake_to_composer` drafts for the conversation. These texts are for the chat composer only and never become a turn by themselves. Sends `Cache-Control: no-store`.
+
+Path: `id` conversation id or open lane.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "drafts": [
+    {
+      "id": "oad_0123456789ab",
+      "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+      "text": "[Artifact comment sent to agent]\nPlease update slide 2",
+      "artifact_id": "art_123",
+      "artifact_url": "open-artifact://artifact/art_123",
+      "title": "Quarterly Slides",
+      "created_at": "2026-10-14T12:05:00Z"
+    }
+  ]
+}
+```
+
+- `drafts` is oldest first. An empty list is `[]`.
+
+Errors:
+
+- `404` `session not found`
+
+Events: none. Clients also hear `open_artifact.wake_draft` when a draft is hung.
+
+### DELETE /v1/sessions/{id}/open-artifact/wake-drafts/{draft}
+
+Auth: any key
+Effect: Removes one pending wake draft after the composer has accepted its text. Sends `Cache-Control: no-store`.
+
+Path: `id` conversation id or open lane. `draft` the draft id from the list or from `open_artifact.wake_draft`.
+
+Request: no body.
+
+Response: `200` with the removed draft object (same fields as in the list).
+
+Errors:
+
+- `404` `session not found` or `draft not found`
+
+Events: none.
+
 ### POST /v1/sessions/{id}/open-artifact/view
 
 Auth: any key

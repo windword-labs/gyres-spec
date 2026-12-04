@@ -576,6 +576,7 @@ Response: `200`
 - `delivered` is true after the parent has been given the outcome.
 - `outcome` is present once delivered, and is the recorded result state (`completed`, `failed`, `cancelled`, or another task state).
 - `cwd` is present only when the child's working directory differs from the parent's.
+- `executor` is present when the child runs on an external agent (`codex`, `grok`, `pi`, `claude`, `cursor` or `dsh`).
 - `state` while the child runs is `running`, `pausing`, `paused` or `waiting_children`; while its task is pending, the child conversation's [run state](#get-v1sessionsidrun-state) (`interrupted`, `paused`, `blocked`), with `reason_code`; otherwise the task state (`completed`, `failed`, `cancelled`). A child whose start was never recorded is `failed` with `reason` `子任务启动记录不完整`. After delivery, `state` is `outcome`, or `completed` when no outcome was stored, and `reason` may be `已交付；后续执行见子会话`.
 - `reason` is present when the task has one.
 - `result` is present once the child has finished and is not still running. It is the child's assistant text, cut at 16000 characters with a trailing `\n[Result truncated; use session_search with child session ID for full history.]`, plus the task error when there is one. After delivery it is the summary stored at delivery.

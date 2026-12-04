@@ -105,6 +105,71 @@ Response: `200`, agents in listing order (`codex`, `grok`, `pi`, `claude`, `curs
 - `error`: the last detection's error, omitted when none.
 - `capabilities`: feature flags supported for this agent (`steering`, `terminal`, `session_usage`, `account_quota`, `unattended`).
 
+### GET /v1/agents/delegation
+
+Auth: admin
+Effect: Returns the opt-in external-agent auto-delegation settings together with the compiled prompt preview. When nothing has been saved, `enabled` is `false`, `priority` is `[]`, `hints` is `{}` and `prompt_preview` is `""`.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "enabled": true,
+  "priority": ["codex", "claude", "grok"],
+  "hints": {
+    "codex": "Deep refactoring and test-driven backend changes",
+    "claude": "Architecture analysis and multi-file code review"
+  },
+  "prompt_preview": "External agent auto-delegation is enabled. ..."
+}
+```
+
+- `enabled`: when `false`, no delegation guidance is injected into native or Coordinator system prompts.
+- `priority`: ordered list of external agent ids (`codex`, `grok`, `pi`, `claude`, `cursor`, `dsh`). Enabled external agents not listed here follow in canonical listing order.
+- `hints`: optional per-agent specialization hints (single line, at most 200 characters each).
+- `prompt_preview`: the deterministic guideline block compiled from saved settings for an interactive administrator session, or `""` when `enabled` is `false` or no enabled external agent is eligible.
+
+Errors:
+
+- `403` administrator key required
+- `500` the saved settings cannot be read
+
+Events: none.
+
+### PUT /v1/agents/delegation
+
+Auth: admin
+Effect: Validates and replaces the external-agent auto-delegation settings, persisting them atomically and returning the normalized object with its compiled `prompt_preview`.
+
+Request:
+
+```json
+{
+  "enabled": true,
+  "priority": ["codex", "claude"],
+  "hints": {
+    "codex": "Deep refactoring and test-driven backend changes"
+  }
+}
+```
+
+- Unknown fields are rejected.
+- Every id in `priority` and `hints` must be a known external agent id (`codex`, `grok`, `pi`, `claude`, `cursor`, `dsh`).
+- Duplicate ids in `priority` are collapsed, keeping the first occurrence.
+- Each hint is trimmed (newlines normalized to spaces) and must be at most 200 characters; empty hints are omitted.
+
+Response: `200` the normalized settings and `prompt_preview`, in the same shape as `GET /v1/agents/delegation`.
+
+Errors:
+
+- `400` invalid settings request, unknown external agent id, or hint exceeds 200 characters
+- `403` administrator key required
+- `500` the settings could not be saved
+
+Events: none.
+
 ### GET /v1/codex/settings
 
 Auth: admin
