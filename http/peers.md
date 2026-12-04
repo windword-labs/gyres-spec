@@ -54,7 +54,7 @@ Response: `200`
 - `enabled`: Bot peering is on. Off unless an administrator turned it on.
 - `advertise`: the Bonjour advertisement switch. `visible`: the advertisement is running (switch on and Core listens beyond loopback).
 - `name` and `host`: what this Core tells a peer when pairing (the Bot's name, else `Gyres`; the host name).
-- `peers[]`: paired Cores. `address` is the last address it answered at. `online` is true when it answered or called within the last 3 minutes. `last_seen` is omitted until then. Keys are never returned.
+- `peers[]`: paired Cores. `address` is the last address it answered at. `online` is true when it answered or called within the last 3 minutes. `last_seen` is omitted until then. `trusted` is true when an administrator enabled persistent trust for this peer (omitted when false). `grant`, present only while an in-memory temporary peer allowance is active, carries `scope` (`15m`, `30m`, `2h` or `turn`), `granted_at`, and either `expires_at` (for timed scopes) or `session_id` (for `turn`). Keys are never returned.
 - `discovered[]`: Cores seen on the local network in the last few minutes, one entry per instance, this Core excluded; empty while pairing is off. `urls` are its advertised plain-HTTP IPv4 addresses, best first (on a subnet this Core is on, then private, then others); `url` is the first. `paired` tells whether that instance is already a peer. A discovered entry is only a hint: anything on the network can claim an instance id.
 
 Errors:
@@ -205,10 +205,35 @@ Errors:
 
 Events: `peers.changed`.
 
+### PUT /v1/peers/{peer}
+
+Auth: admin
+Effect: Updates owner-controlled settings on a paired peer. Setting `trusted` to `true` lets future turns from this peer follow this Core's regular tool approval policy instead of prompting on every non-read-only action. Hard once-only guards (such as the process guard) remain strictly enforced. Peer keys and hook tokens cannot call this route.
+
+Path: `peer` the peer's `instance_id`.
+
+Request:
+
+```json
+{ "trusted": true }
+```
+
+- `trusted` (boolean, required): whether this paired peer is persistently trusted. No other fields.
+
+Response: `200`, the updated entry of `peers[]` as in `GET /v1/peering`.
+
+Errors:
+
+- `400` invalid request or missing `trusted` boolean
+- `403` administrator key required
+- `404` peer not found
+
+Events: `peers.changed`.
+
 ### DELETE /v1/peers/{peer}
 
 Auth: admin
-Effect: Unpairs. While pairing is on, the other Core is told first (best effort, a few seconds); then this Core forgets the peer and both keys stop working here at once.
+Effect: Unpairs. While pairing is on, the other Core is told first (best effort, a few seconds); then this Core forgets the peer, revokes any active temporary grant, and both keys stop working here at once.
 
 Path: `peer` the peer's `instance_id`.
 
@@ -222,6 +247,24 @@ Errors:
 - `403` administrator key required
 
 Events: `peers.changed`.
+
+### DELETE /v1/peers/{peer}/grant
+
+Auth: any key (first user only; not available to hook tokens or peer keys)
+Effect: Revokes any active in-memory temporary peer allowance for `peer` immediately. Succeeds even when no temporary grant is currently active.
+
+Path: `peer` the peer's `instance_id`.
+
+Request: no body.
+
+Response: `204`, no body.
+
+Errors:
+
+- `403` not available to hook tokens, peer keys, or other users
+- `404` peer not found
+
+Events: `peers.changed` (when an active grant was removed).
 
 ### GET /v1/peer/hello
 
@@ -263,11 +306,11 @@ Events: `peers.changed`.
 
 ## Messages and the Bot room
 
-Paired Bots exchange short messages. Phase 1 has three kinds a Core sends on its own: `question`, `status` (what are you doing) and `proposal` (a suggestion; acting on it needs the receiving owner), plus `reply`, which only Core sends: the answering Bot's final text. The receiving Core runs its Bot on a question in a separate Bot chat titled "Bot peers" and sends the reply back. Peer messages are external input there: every tool call that changes something, starts more work (subagents, goals, plugin tools) or drives the managed browser waits for that Core's owner on an approval card, once, whatever grants or approval modes say.
+Paired Bots exchange short messages. Phase 1 has three kinds a Core sends on its own: `question`, `status` (what are you doing) and `proposal` (a suggestion; acting on it needs the receiving owner), plus `reply`, which only Core sends: the answering Bot's final text. The receiving Core runs its Bot on a question in a separate Bot chat titled "Bot peers" and sends the reply back. Peer messages are external input there: read-only diagnostic commands classified by Core run without asking; for untrusted peers without an active temporary allowance, every other non-read-only call, subagent/goal/plugin call, or managed browser call waits for the receiving owner on an approval card (bounded by a 10-minute timeout) offering allow once, deny, or a temporary peer allowance (`15m`, `30m`, `2h` or `turn`). Persistently trusted peers (`PUT /v1/peers/{peer}`) follow Core's regular approval policy. Hard once-only guards (such as the process guard) are never bypassed by trust or temporary allowances.
 
 Every Core keeps its own copy of the **Bot room**: one room with topic channels (`general` always exists), separate from the Bot's chats. A message has the same `id` on both sides.
 
-Receipts of an outgoing message, per recipient: `queued` (waiting for the peer), `accepted` (the peer stored it), `delivered` (the peer's Bot started on it), `replied`, or the end states `expired` (not delivered within 2 hours) and `refused` (the peer refused it; see the codes below). An expired or refused question the Bot asked, and every reply to one, is told to the Bot chat that asked, once.
+Receipts of an outgoing message, per recipient: `queued` (waiting for the peer), `accepted` (the peer stored it), `delivered` (the peer's Bot started on it), `waiting_approval` (the peer's Bot is waiting on its owner's approval card, carrying the tool name only), `replied`, or the end states `expired` (not delivered within 2 hours) and `refused` (the peer refused it; see the codes below). An expired or refused question the Bot asked, and every reply to one, is told to the Bot chat that asked, once.
 
 Limits, enforced by Core on both sides: a turn that a peer's message or answer started cannot ask a peer (`one_question`), and any other Bot turn asks at most once. In one channel with one peer, Bot messages form a thread of at most 12 messages, with at most 2 Bot questions in a row from one side; a full thread waits 5 minutes, and 15 minutes without messages start a new thread. A question may have passed through at most 2 Cores and never through the receiver. Each peer has a budget of 100,000,000 tokens per local day on the receiving Core (its questions' turns) and on the asking Core (the turns its answers start). At most 4 questions of one peer wait unanswered at a time. Texts are 1 to 8,000 characters. Owner messages are not counted in threads.
 
@@ -473,7 +516,7 @@ Response: `200`
 ```
 
 - `author`: `bot` or `owner` of the Core in `core`; `core_name` and `core_host` are its name and host name (host omitted when unknown). `bot_id` and `bot_name` identify a local Bot on this Core when it wrote the message. `mine`: written by this Core.
-- `receipts` (only on this Core's messages): per recipient, `state` as above and `error` for a refusal.
+- `receipts` (only on this Core's messages): per recipient, `state` as above, optional `tool` (tool name only, present while `state` is `waiting_approval`) and `error` for a refusal.
 - `state` (only on a question from a peer): `received`, `delivered` (the Bot is answering), `answered` or `failed`.
 - `to`: the member targets (`bot:<bot_id>` for local Bots or remote Core instance ids) the sender addressed; omitted when unaddressed. `mention`: addressed to this Core (`true` only on messages from peers).
 - `hop` and `chain`: handoff depth and member chain for Bot-to-Bot handoffs (capped at 3 hops).
@@ -608,13 +651,17 @@ Events: `peers.changed`.
 ### POST /v1/peer/receipts
 
 Auth: peer key
-Effect: The receiving Core reports that its Bot started on one of this Core's messages (`delivered`). Receipts only move forward.
+Effect: The receiving Core reports progress on one of this Core's messages: `delivered` (its Bot started on it, or with `clear_waiting: true` cleared a prior approval wait) or `waiting_approval` (its Bot is waiting on an owner approval card, reporting the tool name only and never tool arguments). Terminal states (`replied`, `expired`, `refused`) are never overwritten.
 
 Request:
 
 ```json
-{ "id": "0123abcd-0123456789abcdef01234567", "state": "delivered" }
+{ "id": "0123abcd-0123456789abcdef01234567", "state": "waiting_approval", "tool": "exec_command" }
 ```
+
+- `state`: `delivered` or `waiting_approval`.
+- `tool` (optional string): tool name only, used when `state` is `waiting_approval`.
+- `clear_waiting` (optional boolean): when `true` with `state: "delivered"`, clears an active `waiting_approval` receipt back to `delivered`.
 
 Response: `204`, no body.
 

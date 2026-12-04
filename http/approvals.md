@@ -100,10 +100,10 @@ Response: `200`
 - `state.config` is the policy above. `state.grants` is every grant, in stored order, or `[]`. `state.session_modes` maps a conversation id to `ask`, `edit` or `allow`, or `{}`.
 - `requests` is the history page, newest `created_at` first, every `status`, after the `session_id` filter. `total` is the filtered count before paging. `next_offset` is the index just after this page; it equals `total` when this page reaches the end.
 - `pending` is the number of requests with `status` `pending`, across every conversation. `pending_requests` is those requests, newest first, not paged and not filtered. A waiting request is also in `requests` when the filter and the page include it.
-- Request fields that are present when set: `tool_identity` (string), `tool_wide` (true), `policy_session` (parent conversation id), `tool_label` (text to show), `once_only` (true), `scope`, `reason`, `resolver`, `finished_at`. They are omitted when empty. `unattended` false is still present.
+- Request fields that are present when set: `tool_identity` (string), `tool_wide` (true), `policy_session` (parent conversation id), `tool_label` (text to show), `once_only` (true), `peer_id` (triggering peer Core instance id), `peer_name` (peer display name), `peer_grantable` (true only when forced by peer provenance and not a hard once-only guard such as the process guard), `scope`, `reason`, `resolver`, `finished_at`. They are omitted when empty. `unattended` false is still present.
 - `tool` is the tool name. For an external agent it is `codex`, `grok`, `pi` or `claude`. `tool_identity` is then `agent:<agent>`, or `agent:<agent>:<operation>` when the grant covers one operation type; `tool_label` is the agent name, or that name, ` · `, and a short operation phrase. A plugin tool uses a `plugin:` identity. `tool_label` is otherwise a short label such as `exec_command · process guard` or `Computer use / ` plus the app name.
 - `resource` is the text to show for the target. For `write` and `edit` it is the absolute file path. Otherwise it is a description of the call, often the arguments as JSON text. `input` is the tool arguments as a JSON value. `cwd` is the working directory. `run_id` identifies the run that asked. `tool_call_id` identifies the call inside that run.
-- `resolver` is set when this route did not make the decision. It is `hook:` plus a handler id when a hook allowed that one call, or `panel:` plus a plugin id when a plugin panel did; those records are `approved` with `scope` `once`. It is `policy:unattended` on a `denied` record that the unattended policy refused (including a once-only request in an unattended run).
+- `resolver` is set when this route did not make the decision. It is `hook:` plus a handler id when a hook allowed that one call, `peer_grant:` plus a peer instance id when an active temporary peer allowance approved it, or `panel:` plus a plugin id when a plugin panel did; those records are `approved` with `scope` `once`. It is `policy:unattended` on a `denied` record that the unattended policy refused (including a once-only request in an unattended run).
 - On a grant, `tool_identity`, `tool_wide` and `tool_label` are omitted when empty, and `session_id` is omitted when the scope is `global`. `cwd` and `key` may be empty strings. `created_at` is when the grant was stored.
 
 Errors:
@@ -190,14 +190,15 @@ Path: `approval` request `id`.
 Request:
 
 ```json
-{"scope": "once"}
+{"scope": "once", "peer_grant": "15m"}
 ```
 
 - `scope` (string, required) is `once`, `session`, `global` or `reject`.
+- `peer_grant` (string, optional): `15m`, `30m`, `2h` or `turn`. Accepted only from the first user (never hook tokens) when approving a pending request whose `peer_grantable` is `true` and whose peer is still paired. Grants an in-memory temporary peer allowance for that peer, releases this call and any other pending `peer_grantable` calls for the same peer (and same session for `turn`), and never covers hard once-only guards such as the process guard. Revoked via `DELETE /v1/peers/{peer}/grant`.
 - `once` records `approved` with `scope` `once` and stores no grant.
 - `reject` records `rejected`, stores no grant, and leaves every other waiting request alone.
 - `session` stores a grant with `scope` `session` and `session_id` equal to the request's `session_id` (the child conversation, when the card is the child's). `global` stores a grant with `scope` `global` and no `session_id`. Each matching waiting request is `approved` with that same `scope`. One whose run is already cancelled is `cancelled`, with `reason` `context canceled` or `context deadline exceeded`. One whose check fails is `expired`, with `reason` the check. Those outcomes still record that `scope`. A tool-wide grant replaces grants of that same tool, in the same scope and the same `session_id`, that it covers. A grant that is not tool-wide replaces only a non-tool-wide grant of the same tool and the same `key` in that scope.
-- `once_only` true ignores `session` and `global`: the request is approved `once`, and no grant is stored. Offer `once` and `reject` for that card.
+- `once_only` true ignores `session` and `global`: the request is approved `once`, and no grant is stored. Offer `once` and `reject` for that card (plus the temporary peer allowance control when `peer_grantable` is true).
 - A missing or unknown `scope` is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.
 
 Response: `200`
@@ -210,9 +211,11 @@ Response: `200`
 
 Errors:
 
-- `400` invalid decision (the body is not a JSON object of at most 4096 bytes)
+- `400` invalid decision (the body is not a JSON object of at most 4096 bytes), invalid `peer_grant`, or `peer_grant` combined with `reject`
+- `403` `peer_grant` requested on a non-`peer_grantable` card (such as a process guard card), by a hook token, or by another user
 - `409` invalid approval scope
 - `409` approval is no longer pending (unknown id, already decided, or already expired)
+- `409` peer is no longer paired (when `peer_grant` is set)
 - `409` the run was cancelled before the decision. The message is `context canceled`, or `context deadline exceeded` when the run's deadline passed. The record is `cancelled` with `reason` `task cancelled`
 - `409` a check failed before the decision. The record is `expired` and `reason` is the same message. The message is whatever check failed, including `working directory changed while waiting for approval`, `file target changed while waiting for approval`, `file appeared while waiting for approval`, `file changed while waiting for approval`, `MCP configuration or tools changed; retry with the current tool list`, or `invalid project cwd "` plus the directory, then `": workspace unavailable; restore the directory or choose another location`
 - `409` the approval store has faulted; the message is the storage error. A grant for this decision may already be stored; refetch
