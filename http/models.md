@@ -12,7 +12,7 @@ The Settings default is one provider and that provider's first active model. `GE
 
 `reasoning_effort` and `speed` are empty on this default. `speed` elsewhere is a service-tier id.
 
-External agents use the provider ids `local-codex`, `local-grok`, `local-pi`, `local-claude` and `local-cursor`. They are not providers. The default model, the fallback chain and `POST /v1/complete` refuse them.
+External agents use the provider ids `local-codex`, `local-grok`, `local-pi`, `local-claude`, `local-cursor` and `local-dsh`. They are not providers. The default model, the fallback chain and `POST /v1/complete` refuse them.
 
 ### GET /v1/chat-defaults
 
@@ -182,7 +182,7 @@ Events: none.
 ### GET /v1/models
 
 Auth: any key
-Effect: Lists every model the chat can send, and the model id of the connection Core would call when a request names no provider. Provider rows come from each enabled provider's active list, in saved order. External-agent rows follow, in the order Codex, Grok, pi, Claude, and only for an agent that is switched on, signed in, and whose last check reported no error. An ordinary key does not receive an agent's rows unless that agent allows non-administrators. The first time an agent has no saved check, this response waits up to 10 seconds for one; a check older than 10 minutes is refreshed in the background and this response still returns the previous rows.
+Effect: Lists every model the chat can send, the model id of the connection Core would call when a request names no provider, and the descriptor metadata of every external agent visible to the caller. Provider rows come from each enabled provider's active list, in saved order. External-agent rows follow, in the order Codex, Grok, pi, Claude, Cursor, dsh, and only for an agent that is switched on, signed in, and whose last check reported no error. An ordinary key does not receive an agent's rows or descriptor unless that agent allows non-administrators. The first time an agent has no saved check, this response waits up to 10 seconds for one; a check older than 10 minutes is refreshed in the background and this response still returns the previous rows. Building `external_agents` reads only saved settings and static descriptors; it never runs CLI detection or account-quota probes.
 
 Request: no body.
 
@@ -205,12 +205,29 @@ Response: `200`
       "reasoning_levels": ["low", "high"]
     }
   ],
-  "current": "demo-model"
+  "current": "demo-model",
+  "external_agents": [
+    {
+      "id": "codex",
+      "label": "Codex",
+      "provider_id": "local-codex",
+      "follow_up_mode": "steer_live",
+      "account_mode": "account",
+      "has_sandbox": true,
+      "capabilities": {
+        "steering": true,
+        "terminal": true,
+        "session_usage": true,
+        "account_quota": true,
+        "unattended": false
+      }
+    }
+  ]
 }
 ```
 
 - `models` is an array, `[]` when there are none.
-- `provider_id` and `model` identify the row. `provider_name` is the provider's name, or its id when the name is empty. For an external agent it is `Codex (local)`, `Grok (local)`, `pi (local)` or `Claude (local)`. `name` is the display name, or `model` when none was stored.
+- `provider_id` and `model` identify the row. `provider_name` is the provider's name, or its id when the name is empty. For an external agent it is `Codex (local)`, `Grok (local)`, `pi (local)`, `Claude (local)`, `Cursor (local)` or `dsh (local)`. `name` is the display name, or `model` when none was stored.
 - `provider_host` is the hostname of the provider's base URL, lowercased, without port, path or credentials. Omitted when the URL has no host. External-agent rows omit it.
 - `limits.context_window` and `limits.max_output` are token counts. Either number is omitted when unknown, so `limits` may be `{}`. `limits_source` is `manual` (set on the provider), `provider` (from the last model fetch), `catalog` (a known model id) or `unknown`. External-agent rows send `limits` `{}` and `limits_source` `""`.
 - `images_supported` is the owner's image switch for that model. Absent means the owner has not set it. Core enforces this on send: images reach the model only when it is `true`; otherwise each image in the request is replaced by a text placeholder (the conversation keeps the images). `image_input` is that switch when it is set, otherwise what the provider's model list said. `reasoning` and `reasoning_levels` come from that list. All three are omitted when unknown.
@@ -219,6 +236,7 @@ Response: `200`
 - `service_tiers` is `[{id, name, description}]` and `default_service_tier` is one of those ids. Only Codex rows carry them, and only when the check reported tiers. `id` is the value to send as `speed` on a conversation.
 - Claude rows include `images_supported: true`.
 - `current` is a model id, with no provider. It is the configured connection's model when that connection has both a base URL and a model; otherwise the first active model of the first enabled provider; otherwise `""`. Saving providers or the Settings default keeps that connection aligned with the selected provider's first active model.
+- `external_agents` is an array (never `null`) of external-agent descriptors visible to the caller in canonical listing order (`codex`, `grok`, `pi`, `claude`, `cursor`, `dsh`), or `[]` for a hook token. Administrators receive every registered agent (including disabled agents, so clients can label existing conversations and inspect capabilities); non-administrator keys receive only agents whose `allow_members` setting is true. Each entry carries `id`, `label`, `provider_id`, `follow_up_mode` (`steer_live`, `steer_boundary`, `interject` or `queue`), `account_mode` (`account` or `providers`), `has_sandbox` (boolean) and `capabilities` (`steering`, `terminal`, `session_usage`, `account_quota`, `unattended`).
 
 Errors:
 
@@ -733,7 +751,7 @@ Errors:
 - `400` invalid provider settings
 - `400` unexpected data after provider settings
 - `400` provider id must be nonempty and unique
-- `400` local-codex is reserved for the local agent
+- `400` provider ids starting with local- are reserved for external agents
 - `400` `<id>`: base URL required
 - `400` `<id>`: use an HTTP(S) provider URL without credentials, query or fragment
 - `400` `<id>`: invalid API format

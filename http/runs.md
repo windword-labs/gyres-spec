@@ -142,6 +142,7 @@ A wake object:
     }
   ],
   "executor": "native",
+  "follow_up_mode": "steer_boundary",
   "actions": {"edit": true, "front": true, "insert": true, "send_now": true},
   "insert_note": ""
 }
@@ -156,9 +157,10 @@ A wake object:
 - `delivering` (true) is present only while this message is being handed to the live turn. It cannot be deleted or reordered then.
 - `held` (true) and `held_until` (UTC, to the second) are present only while an edit hold is active. See `hold`.
 - `not_sent` (true) is present when the task this message was queued into failed or was stopped before sending it. Nothing sends it by itself: the next turn started in the conversation (`POST …/turns`, or `send-now` on it) sends the not-sent messages first, in this order, before its own prompt, as one user message. Goal turns and loop wakes do not take them and are refused with `409` while they wait. Only messages a person sent wait like this; input from the Bot or a plugin ends with its failed task. The list survives a restart.
-- `executor` is `native` (Gyres), `codex`, `grok`, `pi`, `claude` or `cursor`.
-- `actions.edit` and `actions.front` are true. `actions.insert` and `actions.send_now` are true only while a turn is live (not while it is still preparing). For Grok, `insert` is true only when that turn can take text immediately. For `not_sent` messages `send_now` is true and `insert` false.
-- `insert_note` is `""`, or `grok_timing_not_guaranteed` for Grok: Grok decides when inserted text is used.
+- `executor` is `native` (Gyres), `codex`, `grok`, `pi`, `claude`, `cursor` or `dsh`.
+- `follow_up_mode` is `steer_boundary` (Gyres, Claude), `steer_live` (Codex, pi), `interject` (Grok) or `queue` (Cursor, dsh).
+- `actions.edit` and `actions.front` are true. `actions.insert` and `actions.send_now` are true only while a turn is live (not while it is still preparing). For a non-steering agent, `insert` is true only when that turn can take text immediately (interject). For `not_sent` messages `send_now` is true and `insert` false.
+- `insert_note` is `""`, `grok_timing_not_guaranteed` for Grok, or `timing_not_guaranteed` for another interjecting agent: the agent decides when inserted text is used. Queue-only agents return `""`.
 
 A hold lasts 2 minutes and is kept only in memory. Another `hold` refreshes it. Delivery does not pass a held message at the front of the queue. `release`, a successful edit, or expiry clears it. A restart drops every hold.
 

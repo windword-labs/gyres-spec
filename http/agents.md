@@ -60,6 +60,7 @@ Response: `200`, agents in listing order (`codex`, `grok`, `pi`, `claude`, `curs
     {
       "id": "codex",
       "label": "Codex",
+      "provider_id": "local-codex",
       "enabled": false,
       "installed": true,
       "path": "/opt/homebrew/bin/codex",
@@ -69,6 +70,9 @@ Response: `200`, agents in listing order (`codex`, `grok`, `pi`, `claude`, `curs
       "auth_method": "chatgpt",
       "checked_at": "2026-11-20T08:00:00Z",
       "checking": false,
+      "follow_up_mode": "steer_live",
+      "account_mode": "account",
+      "has_sandbox": true,
       "capabilities": {
         "steering": true,
         "terminal": true,
@@ -80,11 +84,15 @@ Response: `200`, agents in listing order (`codex`, `grok`, `pi`, `claude`, `curs
     {
       "id": "grok",
       "label": "Grok",
+      "provider_id": "local-grok",
       "enabled": false,
       "installed": false,
       "signed_in": null,
       "checked_at": null,
       "checking": false,
+      "follow_up_mode": "interject",
+      "account_mode": "account",
+      "has_sandbox": true,
       "capabilities": {
         "steering": false,
         "terminal": true,
@@ -97,12 +105,16 @@ Response: `200`, agents in listing order (`codex`, `grok`, `pi`, `claude`, `curs
 }
 ```
 
+- `provider_id`: the provider id used for this agent in `GET /v1/models` and conversation model settings (`local-<id>`).
 - `installed`, `path`, `version`: the install the saved settings resolve to now. `path` and `version` are omitted when nothing is found; `version` falls back to the last detection's when the probe gave none.
 - `signed_in`: the last finished detection's `installed` and `logged_in`, `null` when there has been none (an agent that was never enabled or checked). For pi and dsh it means at least one usable model. Never an account name, token or key.
 - `plan`: the subscription plan or tier from the last detection, omitted when empty.
 - `auth_method`: the sign-in method from the last detection (for example `chatgpt`, `apiKey`, `claude.ai`, `api_key`, `oauth_token`), omitted when empty.
 - `checked_at`: when that detection finished (UTC), or `null`. `checking`: a detection is running.
 - `error`: the last detection's error, omitted when none.
+- `follow_up_mode`: how a running turn handles follow-ups (`steer_live`, `steer_boundary`, `interject`, or `queue`).
+- `account_mode`: whether the agent uses its own host sign-in (`account`) or configured model providers (`providers`).
+- `has_sandbox`: whether the agent has a sandbox mode configured or inherited on terminal attach.
 - `capabilities`: feature flags supported for this agent (`steering`, `terminal`, `session_usage`, `account_quota`, `unattended`).
 
 ### GET /v1/agents/delegation

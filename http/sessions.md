@@ -61,7 +61,7 @@ A list row can have `running: true` and `run_state: "paused"`. A leftover receip
 - A context record has `metadata.contextUpdateKey` of `workspace_environment`, `current_date`, `bot_memory`, or `workspace_roots_status`.
 - `title` is omitted when no custom title is stored. Clients then show `first_message`.
 - `pinned_at` is omitted when the conversation is not pinned. Pinning again keeps the original time.
-- `model` is `{"provider_id","model"}` of the conversation's saved `settings` (`GET /v1/sessions/{id}/settings`), without reasoning effort or speed. It is omitted when no model is saved; a turn then uses the Settings default. An external-agent conversation carries the agent's provider id (`local-codex`, `local-grok`, `local-pi`, `local-claude`, `local-cursor`).
+- `model` is `{"provider_id","model"}` of the conversation's saved `settings` (`GET /v1/sessions/{id}/settings`), without reasoning effort or speed. It is omitted when no model is saved; a turn then uses the Settings default. An external-agent conversation carries the agent's provider id (`local-codex`, `local-grok`, `local-pi`, `local-claude`, `local-cursor`, `local-dsh`).
 - `workspace`, when present, is the workspace view below. It is omitted when the conversation has no workspace, and also when that binding cannot be read.
 - `scheduled`, when present, is `{"job_id","name","run_id"}` for a conversation a standalone scheduled run created.
 - `origin`, when present on a list row, is only a Bot origin (below). A terminal import's origin is not on the list.
@@ -150,7 +150,7 @@ Without `all` or `parent` the list is unchanged, and so is `GET /v1/bot`'s `chat
 
 `parent_session` is included when task records are kept: the parent conversation id, or `""` when there is none. It is omitted when task records are not kept. A subagent or external-agent child also has `parent_run_id` and `parent_call_id`, as in the conversation list above.
 
-`executor` is `gyres` unless an external agent owns the conversation, then `codex`, `grok`, `pi`, `claude`, or `cursor`. If more than one binding is present, the last one applied wins, in that order, so Cursor wins over Claude, pi, Grok, then Codex. `executor_model` is that binding's model. `executor_options` for Codex is `{"reasoning_effort","service_tier"}`, either of which may be `""`. For Grok, pi, Claude and Cursor it is `{"reasoning_effort"}` only (always `""` for Cursor).
+`executor` is `gyres` unless an external agent owns the conversation, then `codex`, `grok`, `pi`, `claude`, `cursor`, or `dsh`. If more than one binding is present, the last one applied wins, in that order, so dsh wins over Cursor, Claude, pi, Grok, then Codex. `executor_model` is that binding's model. `executor_options` for Codex is `{"reasoning_effort","service_tier"}`, either of which may be `""`. For Grok, pi, Claude, Cursor and dsh it is `{"reasoning_effort"}` only (always `""` for Cursor).
 
 `origin` is a Bot origin, unless a Codex, Grok or Claude binding carries a terminal origin, which replaces it. pi does not set `origin`.
 
@@ -289,7 +289,7 @@ Content blocks carry only the fields of their `type`:
 
 ## External agents
 
-Codex, Grok, pi, Claude, and Cursor can own a conversation. Their provider ids are `local-codex`, `local-grok`, `local-pi`, `local-claude`, and `local-cursor`. Routes that refuse a history or workspace change answer `409` `{Label} owns this conversation history and workspace; start a new conversation to change them`. `{Label}` is `Codex`, `Grok`, `pi`, `Claude`, or `Cursor`. A failure while reading the binding is refused the same way; when no name is known the label is `An external agent`. The context routes use a different sentence, and only when a binding is found: `{Label} owns its conversation context`.
+Codex, Grok, pi, Claude, Cursor, and dsh can own a conversation. Their provider ids are `local-codex`, `local-grok`, `local-pi`, `local-claude`, `local-cursor`, and `local-dsh`. Routes that refuse a history or workspace change answer `409` `{Label} owns this conversation history and workspace; start a new conversation to change them`. `{Label}` is `Codex`, `Grok`, `pi`, `Claude`, `Cursor`, or `dsh`. A failure while reading the binding is refused the same way; when no name is known the label is `An external agent`. The context routes use a different sentence, and only when a binding is found: `{Label} owns its conversation context`.
 
 ### GET /v1/sessions
 
