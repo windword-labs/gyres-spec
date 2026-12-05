@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v0.140.0. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v0.141.0. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -2419,21 +2419,17 @@ A Core has a list of Bots. The Bot every other section of this page describes is
 
 A conversation that is a specialist's chat runs as that specialist: its prompt is a fixed introduction naming the specialist, then a space and the description when non-empty, then the fixed style section; its context carries that specialist's memory, not the primary's, and the owner memory as every conversation does; it runs on the specialist's Bot model, and when that is unset on the Settings default (never on the primary's model: changing the primary's model moves no other Bot), and `PUT /v1/sessions/{id}/settings` there sets or clears the specialist's Bot model (with `target` `task`, its task model). It runs only on configured providers, never on an external agent. A specialist has no background tasks, agenda or supervisor of its own: those stay with the primary. A specialist may have channel apps of its own (see [Channels](#channels)); each talks to its own channel chat of that specialist. Its task model runs the tasks other Bots hand to it and, as a project's lead, the workers it starts.
 
-**Project binding.** A specialist works in at most one project (`project_id`); a project may have several Bots. The primary works outside projects and refuses a binding. A bound specialist's main chat is bound to the project like its Coordinator chat: the project's directories, instructions, memory, library and skills, and the project's list (`project_list`); nothing of other projects. `PUT /v1/bots/{id}` with another `project_id` moves the main chat to that project in place: the same conversation, with a fresh context from its next turn. Its workspace cannot be changed with `PUT /v1/sessions/{id}/workspace` (`409`).
+**Project independence and directory access control.** Bots are independent of Projects (`project_id` and `project_directories` are no longer accepted on `POST /v1/bots` or `PUT /v1/bots/{id}`, returning `400`). Every Bot can discover Projects (`bot_radar`) and dispatch hidden Project workers (`bot_task`, unless `subagents` is in `tools_off`). File, shell, and worker dispatch access across directories and Projects is governed by `dir_policy` (`mode`: `"unrestricted"`, `"allowlist"`, or `"none"`; `allow_paths`; `deny_paths`, with `deny_paths` always taking highest precedence). See `POST /v1/bots/{id}/dir-policy/check` below.
 
-**Directories instead of a project.** `POST /v1/bots` and `PUT /v1/bots/{id}` take `project_directories` in place of `project_id`: `{"primary": <absolute path>, "roots": [<absolute path>, …]}`, the words of `POST /v1/projects` (`roots` are the additional directories; the primary repeated there and empty entries are ignored). Core binds the Bot to the registered project whose primary directory is the same real path (symlinks resolved) and whose additional directories are the same set, in any order; a project without folders never matches. When none matches, Core first creates an ordinary project for them, as `POST /v1/projects` does (same checks, limits and errors), named after the primary directory's last path element, with ` (2)`, ` (3)`, … when that name is taken. The Bot still holds only `project_id`. The project it was bound to before is never changed: its directories are edited with `PUT /v1/projects/{project}`. When the Bot's save or binding then fails, a project created for it is removed again (as `DELETE /v1/projects/{project}`) unless a Bot is bound to it or it has a lead by then.
+**Tasks handed to another Bot.** Any Bot whose `subagents` tool class is enabled can hand a background task to another Bot of the list. Such a task is one of `GET /v1/bot`'s `tasks` with `target_bot_id`. It runs in its own hidden conversation (`session_id`), never in the target's main chat, which stays as it was: with the target's prompt, memory, directory policy, and model (its task model, else its Bot model, else the Settings default), unattended. Its outcome is reported to the chat that handed it over; when that chat is gone, to the handing Bot's main chat, then to the primary's main chat. Core refuses a hand to the handing Bot itself, to a Bot already on the work's chain since the owner's message, past two hands per chain, and past three per turn.
 
-**Project lead.** A project names at most one lead Bot (`lead_bot_id` on the project, see Projects), a specialist bound to it. The lead's main chat is the project's Coordinator chat: it keeps the project's `coordinator_session_id`, is listed with `GET /v1/bot`'s `chats` and `projects` and with the role `coordinator` in `GET /v1/sessions?all=1`, and its side chats are branched as before. The lead runs with the primary's introduction rewritten for a lead, its own name and description, the Coordinator section in its main chat, and the background tasks, radar and agenda tools; its tasks and agenda items are the Core's one list (`GET /v1/bot`'s `tasks` and `agenda`), they report back to the chat that started them and run on the lead's task model, else the lead's Bot model, else the Settings default; the primary's models are not a layer. A project's reports and notices that no chat claims (an agenda item of the project, a project Task's notice, a report whose requesting conversation is gone) go to its lead's main chat, and to the primary's main chat when it has none. A bound specialist that does not lead has no background tasks; other Bots can hand it tasks.
+**Bots the primary creates.** In a turn the owner sent in the primary's main chat, one of its side chats or one of its channel chats, the primary Bot can create a specialist and change any Bot's name, description, avatar, model and reasoning effort from the conversation (a model named in the conversation is matched against the configured providers' models; an ambiguous name is asked about, and "default" makes the Bot follow the Settings default), with the same rules as `POST /v1/bots` and `PUT /v1/bots/{id}` (a name another Bot has is refused). A request in the conversation that names a Bot by a name several Bots share is refused until the owner gives the Bot's id or renames one. A client sees such a change as it sees one made over HTTP: `bot.changed`, and `sessions.changed` for a new Bot's main chat. A new Bot's memory file may start with notes the primary handed over. Shortly after it is created, the new Bot usually posts a greeting as an assistant message in its main chat, which then is its `last_message`; Core sends `bot.changed` when that turn ends. The message that started the greeting is Core's and is not shown. Neither happens through a route, so there is nothing to call.
 
-**Tasks handed to another Bot.** The primary and a project's lead can hand a background task to another Bot of the list. Such a task is one of `GET /v1/bot`'s `tasks` with `target_bot_id`. It runs in its own hidden conversation (`session_id`), never in the target's main chat, which stays as it was: with the target's prompt, memory and model (its task model, else its Bot model, else the Settings default), in the target's project when it is bound (`project_id`), unattended. Its outcome is reported to the chat that handed it over; when that chat is gone, to the handing Bot's main chat, then to the lead of the project it was handed from, then to the primary's main chat. Core refuses a hand to the handing Bot itself, to a Bot already on the work's chain since the owner's message, past two hands per chain, and past three per turn.
+**Bots that rename themselves.** In a turn the owner sent in a specialist's own main chat, one of its side chats or one of its channel chats, that specialist can change its own name and avatar from the conversation, with the rules of `PUT /v1/bots/{id}`. It cannot change its description, models, directory policy, tool permissions or channels, nor another Bot. A client sees the change as one made over HTTP: `bot.changed`.
 
-**Bots the primary creates.** In a turn the owner sent in the primary's main chat, one of its side chats or one of its channel chats, the primary Bot can create a specialist and change any Bot's name, description, avatar, model and reasoning effort and project binding from the conversation (a model named in the conversation is matched against the configured providers' models; an ambiguous name is asked about, and "default" makes the Bot follow the Settings default), with the same rules as `POST /v1/bots` and `PUT /v1/bots/{id}` (the primary refuses a binding; a binding does not change while that Bot's main chat runs; a name another Bot has is refused). A request in the conversation that names a Bot by a name several Bots share is refused until the owner gives the Bot's id or renames one. A client sees such a change as it sees one made over HTTP: `bot.changed`, and `sessions.changed` for a new Bot's main chat. A new Bot's memory file may start with notes the primary handed over. Shortly after it is created, the new Bot usually posts a greeting as an assistant message in its main chat, which then is its `last_message`; Core sends `bot.changed` when that turn ends. The message that started the greeting is Core's and is not shown. Neither happens through a route, so there is nothing to call.
+**Tool permissions.** A specialist can have classes of tools turned off (`tools_off`): `files` (the local file tools and skills), `shell` (commands and code), `computer` (desktop control), `browser` (the built-in Browser), `mcp` (every other connected MCP server), `schedules` (creating and managing plans) and `subagents` (child agents and `bot_task` dispatch). Turning `files` off turns `shell` off too (and setting `dir_policy.mode` to `"none"` turns both `files` and `shell` off). Every conversation that runs as the Bot (its main, side, channel and earlier chats, its greeting, its plan runs, tasks handed to it and their child agents) goes without those tools from its next turn on; a running turn keeps the tools it started with. With `files` off a message carrying a file, folder, host path or skill reference is refused (`400` on the turn; a channel message with a file gets the refusal back), images still go, the conversation has no skill catalogue, and a large tool output keeps only its preview. With `shell` off a wake's command pre-check is refused; a URL pre-check stays. While a Bot has any class off, its plans are its own: a standalone plan of that Bot or a follow-up in one of its chats, never another Bot's or the primary's, a Task's or an external agent's, and it manages only its own plans (listing shows all). A plan's run keeps reporting its outcome even with `schedules` off. The primary cannot be restricted. The primary Bot can change these from the conversation as well. While `shell` is on, the other switches limit the Bot's tools, not what a command can reach.
 
-**Bots that rename themselves.** In a turn the owner sent in a specialist's own main chat (a lead's: its project's Coordinator), one of its side chats or one of its channel chats, that specialist can change its own name and avatar from the conversation, with the rules of `PUT /v1/bots/{id}`. It cannot change its description, models, project binding, tool permissions, channels or lead status, nor another Bot. A client sees the change as one made over HTTP: `bot.changed`.
-
-**Tool permissions.** A specialist can have classes of tools turned off (`tools_off`): `files` (the local file tools and skills), `shell` (commands and code), `computer` (desktop control), `browser` (the built-in Browser), `mcp` (every other connected MCP server), `schedules` (creating and managing plans) and `subagents` (child agents). Turning `files` off turns `shell` off too. Every conversation that runs as the Bot (its main, side, channel and earlier chats, its greeting, its plan runs, tasks handed to it and their child agents) goes without those tools from its next turn on; a running turn keeps the tools it started with. With `files` off a message carrying a file, folder, host path or skill reference is refused (`400` on the turn; a channel message with a file gets the refusal back), images still go, the conversation has no skill catalogue, and a large tool output keeps only its preview. With `shell` off a wake's command pre-check is refused; a URL pre-check stays. While a Bot has any class off, its plans are its own: a standalone plan of that Bot or a follow-up in one of its chats, never another Bot's or the primary's, a Task's or an external agent's, and it manages only its own plans (listing shows all). A plan's run keeps reporting its outcome even with `schedules` off. The primary and a project's lead cannot be restricted, and a restricted Bot cannot become a lead. The primary Bot can change these from the conversation as well. While `shell` is on, the other switches limit the Bot's tools, not what a command can reach.
-
-**Coordinators migrate.** The first start of a Core with the Bot list's projects turns each project's existing Coordinator chat into a specialist bound to the project and leading it: the chat is its main chat, named after the project, with the primary's description and a copy of the primary's memory file, and the project's Coordinator model as its Bot model. A hidden project migrates as well. A project that never opened a Coordinator chat, or whose chat is gone, gets its lead from `POST /v1/projects/{project}/coordinator`, which creates one the same way.
+**Legacy Coordinator migration.** On startup, any legacy Project Coordinator chat is smoothly downgraded into an ordinary Project conversation (history preserved, listed under its Project in `GET /v1/sessions`), empty auto-adopted Lead Bot shells with no channels, schedules, or independent chats are removed, and any specialist that carries channels, schedules, or independent chats is detached as a standalone Bot.
 
 Each Bot in the list:
 
@@ -2904,25 +2900,63 @@ Events: none.
 ### PUT /v1/bots/{id}
 
 Auth: any key
-Effect: Saves a Bot's profile. For the primary this is `PUT /v1/bot`, with the same body and effects. For a specialist it saves the name, description and models, and first gives it a fresh main chat when its main chat was deleted or archived.
+Effect: Saves a Bot's profile. For the primary this is `PUT /v1/bot`, with the same body and effects. For a specialist it saves the name, description, models, `tools_off`, and `dir_policy`, and first gives it a fresh main chat when its main chat was deleted or archived.
 
-Request: the body of `PUT /v1/bot`. A specialist ignores `notify_target` and `idle_nudge_minutes`. `project_id` (string, optional) binds a specialist to that project, `""` to none; omitted keeps it. `project_directories` (object, optional, never with `project_id`) binds it to the project of those directories, reused or created first (see Directories instead of a project). A lead bound elsewhere stops leading its earlier project first.
+Request: the body of `PUT /v1/bot`. A specialist ignores `notify_target` and `idle_nudge_minutes`. `dir_policy` (object, optional) sets directory access control: `{ "mode": "unrestricted" | "allowlist" | "none", "allow_paths": [...], "deny_paths": [...] }` (entries may be `project:<id>`, absolute or `~/` paths, or globs; `deny_paths` always takes precedence over `allow_paths`). Setting `dir_policy.mode` to `"none"` on a specialist synchronizes `tools_off` to disable `files` and `shell`. Bots are independent of projects; passing a non-empty `project_id` or `project_directories` returns `400`.
 
-Response: `200` the Bot, with `system_prompt`.
+Response: `200` the Bot, with `system_prompt` and `dir_policy`.
 
 Errors:
 
 - `400` the same errors as `PUT /v1/bot`
-- `400` the primary Bot works outside projects (a non-empty `project_id` or any `project_directories` for the primary)
-- `400` both `project_id` and `project_directories`, or a directory refused as on `POST /v1/bots`; nothing is saved
-- `400` a non-empty `tools_off` for a project's lead or for the primary; nothing is saved
-- `400` project not found (`project_id`)
+- `400` non-empty `project_id` or `project_directories` (Bots no longer bind to a single project; use `dir_policy` instead)
+- `400` invalid `dir_policy.mode`, more than 128 rules in `allow_paths` or `deny_paths`, or `dir_policy.mode = "none"` for the primary Bot
+- `400` a non-empty `tools_off` for the primary Bot; nothing is saved
 - `404` bot not found
 - `409` another Bot already has this name (`code` `bot_name_taken`, as for `PUT /v1/bot`). Nothing is saved.
-- `409` the project's primary directory cannot be used, or the Bot's main chat is running (stop it first). The rest of the profile is saved; a project created for `project_directories` is removed again.
 - `500` the Bot could not be saved
 
 Events: `bot.changed`; `sessions.changed` when a main chat is created.
+
+### POST /v1/bots/{id}/dir-policy/check
+
+Auth: admin (first user)
+Effect: Evaluates whether a path is allowed under the Bot's saved `dir_policy` (or an optional unsaved draft `dir_policy` supplied in the request body), using Core's exact canonical path, project expansion, and glob rules.
+
+Path: `id` a Bot id from `GET /v1/bots`.
+
+Request:
+
+```json
+{
+  "path": "~/workspace/gyres/README.md",
+  "dir_policy": {
+    "mode": "allowlist",
+    "allow_paths": ["project:proj-id"],
+    "deny_paths": ["~/.ssh", "**/.env*"]
+  }
+}
+```
+
+`dir_policy` is optional; when omitted, the Bot's currently saved `dir_policy` is evaluated.
+
+Response: `200`
+
+```json
+{
+  "allowed": true,
+  "reason": "allowed by directory allowlist rule \"project:proj-id\"",
+  "matched_rule": "project:proj-id"
+}
+```
+
+Errors:
+
+- `400` missing `path` or invalid `dir_policy`
+- `404` bot not found
+- `500` the Bot list cannot be used
+
+Events: none.
 
 ### DELETE /v1/bots/{id}
 
@@ -7712,7 +7746,7 @@ Request:
 - `folderless` (boolean) true creates a project with no folders. `primary` and every entry of `roots` must then be empty or absent. Core sets `primary` and `roots` to the new library path in the response.
 - Without `folderless`, `primary` (string) is the main directory. `roots` (array of strings) lists additional directories. Each path is trimmed, then `.`, `..`, and extra separators are removed. It must be an absolute directory on the machine running Core and must be listable. The same path is kept once. At most 32 directories, including the primary. Optional `worktrees_dir` (string, absolute directory path on the Core host, omitted when empty) overrides the base directory for Core-managed git worktrees created for this project; refused on folderless projects.
 - A project may be saved again later under a name it already has even when another project also has that name. Any other save that matches another project's name is refused.
-- Optional Bot fields: `bot_hidden` (boolean) and the Coordinator model `coordinator_provider_id` with `coordinator_model` (strings, sent together; both `""` clear it so the Coordinator follows the Bot model) and `coordinator_reasoning_effort` (string, needs a model). An external agent cannot be the Coordinator model. With a lead Bot it sets the lead's Bot model. `lead_bot_id` (string): a specialist bound to this project becomes its lead, `""` leaves it without one (its unclaimed reports go to the primary); refused on create. `coordinator_session_id` is set by Core only and ignored here.
+- Optional visibility field: `bot_hidden` (boolean). Legacy `lead_bot_id` (non-empty) is refused (`400`) now that Projects and Bots are independent. `coordinator_session_id` is ignored.
 
 Response: `200`
 
@@ -7794,7 +7828,7 @@ Events: `bot.changed`.
 ### POST /v1/projects/{project}/coordinator
 
 Auth: any key
-Effect: Returns the project's Coordinator chat, creating it on first use. A Coordinator chat is the main chat of the project's lead Bot (see the Bot list in Bot), bound to the project's workspace: it runs on the lead's Bot model (never an external agent), gets the lead's prompt and the Bot tools together with the project's instructions, memory, library and skills, and is not listed by `GET /v1/sessions`. With a lead, its main chat is returned (a fresh one when it was deleted or archived). Without one, a specialist is created, bound to the project and named its lead: named after the project, with the primary's description and a copy of its memory file and the project's Coordinator model; its main chat is the saved chat while its conversation exists and is bound to the project, otherwise a Coordinator chat this project had before, otherwise a new one, saved as the project's `coordinator_session_id`. Calling it again returns the same chat. `POST /v1/bot/chats/{id}/new` replaces it with a fresh one.
+Effect: Backward-compatibility shim for clients that open a Project conversation through this route. Returns an existing active ordinary conversation bound to the project, or creates a new ordinary conversation bound to the project (using the library directory for folderless projects). It never creates or binds a Bot and never sets `lead_bot_id` or `coordinator_session_id`; every conversation inside a project is an equal ordinary conversation sharing the project's directories, instructions, memory, library, skills, and `project_list`.
 
 Path: `project` project id.
 

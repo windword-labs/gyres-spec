@@ -141,7 +141,7 @@ Request:
 - `folderless` (boolean) true creates a project with no folders. `primary` and every entry of `roots` must then be empty or absent. Core sets `primary` and `roots` to the new library path in the response.
 - Without `folderless`, `primary` (string) is the main directory. `roots` (array of strings) lists additional directories. Each path is trimmed, then `.`, `..`, and extra separators are removed. It must be an absolute directory on the machine running Core and must be listable. The same path is kept once. At most 32 directories, including the primary. Optional `worktrees_dir` (string, absolute directory path on the Core host, omitted when empty) overrides the base directory for Core-managed git worktrees created for this project; refused on folderless projects.
 - A project may be saved again later under a name it already has even when another project also has that name. Any other save that matches another project's name is refused.
-- Optional Bot fields: `bot_hidden` (boolean) and the Coordinator model `coordinator_provider_id` with `coordinator_model` (strings, sent together; both `""` clear it so the Coordinator follows the Bot model) and `coordinator_reasoning_effort` (string, needs a model). An external agent cannot be the Coordinator model. With a lead Bot it sets the lead's Bot model. `lead_bot_id` (string): a specialist bound to this project becomes its lead, `""` leaves it without one (its unclaimed reports go to the primary); refused on create. `coordinator_session_id` is set by Core only and ignored here.
+- Optional visibility field: `bot_hidden` (boolean). Legacy `lead_bot_id` (non-empty) is refused (`400`) now that Projects and Bots are independent. `coordinator_session_id` is ignored.
 
 Response: `200`
 
@@ -223,7 +223,7 @@ Events: `bot.changed`.
 ### POST /v1/projects/{project}/coordinator
 
 Auth: any key
-Effect: Returns the project's Coordinator chat, creating it on first use. A Coordinator chat is the main chat of the project's lead Bot (see the Bot list in Bot), bound to the project's workspace: it runs on the lead's Bot model (never an external agent), gets the lead's prompt and the Bot tools together with the project's instructions, memory, library and skills, and is not listed by `GET /v1/sessions`. With a lead, its main chat is returned (a fresh one when it was deleted or archived). Without one, a specialist is created, bound to the project and named its lead: named after the project, with the primary's description and a copy of its memory file and the project's Coordinator model; its main chat is the saved chat while its conversation exists and is bound to the project, otherwise a Coordinator chat this project had before, otherwise a new one, saved as the project's `coordinator_session_id`. Calling it again returns the same chat. `POST /v1/bot/chats/{id}/new` replaces it with a fresh one.
+Effect: Backward-compatibility shim for clients that open a Project conversation through this route. Returns an existing active ordinary conversation bound to the project, or creates a new ordinary conversation bound to the project (using the library directory for folderless projects). It never creates or binds a Bot and never sets `lead_bot_id` or `coordinator_session_id`; every conversation inside a project is an equal ordinary conversation sharing the project's directories, instructions, memory, library, skills, and `project_list`.
 
 Path: `project` project id.
 
