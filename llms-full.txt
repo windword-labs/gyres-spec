@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v0.141.2. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v0.141.3. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -5909,17 +5909,23 @@ Events: none.
 ### GET /v1/context-default
 
 Auth: admin
-Effect: Returns the context mode stored for conversations created after this read. `summary` keeps a compacted view; `window` keeps the recent window. A conversation that already has its own mode is left as it is. Anything other than `window` is reported as `summary`, including a missing value.
+Effect: Returns the default context mode for newly created conversations and the global automatic compaction threshold settings. `window` rotates into a fresh context window with a structured handoff; `summary` keeps a compacted summary plus a recent tail. A conversation that already has its own mode is left as it is. Anything other than `summary` is reported as `window`, including a missing value.
 
 Request: no body.
 
 Response: `200`
 
 ```json
-{ "mode": "summary" }
+{
+  "mode": "window",
+  "threshold_percent": 80,
+  "threshold_max_tokens": 0
+}
 ```
 
-- `mode` is `summary` or `window`.
+- `mode` is `window` or `summary`.
+- `threshold_percent` is an integer from `20` to `80` (default `80`).
+- `threshold_max_tokens` is `0` (unlimited) or an integer from `8192` to `10000000`.
 
 Errors:
 
@@ -6443,26 +6449,39 @@ Events: `chat_defaults.changed` when the default model changed; otherwise none.
 ### PUT /v1/context-default
 
 Auth: admin
-Effect: Stores the context mode used for conversations created after the save. Conversations that already have a mode are unchanged. Returns the same object as `GET /v1/context-default`.
+Effect: Updates the default context mode for newly created conversations and/or the global automatic compaction threshold settings. Omitted fields keep their stored values. Conversations that already have a mode are unchanged. Returns the same object as `GET /v1/context-default`.
 
 Request:
 
 ```json
-{ "mode": "window" }
+{
+  "mode": "window",
+  "threshold_percent": 70,
+  "threshold_max_tokens": 131072
+}
 ```
 
-- `mode` must be `summary` or `window`. Unknown fields are rejected. The body is at most 128 KiB.
+- `mode` (optional) must be `summary` or `window`.
+- `threshold_percent` (optional) must be `0` (reset to default `80`) or between `20` and `80`.
+- `threshold_max_tokens` (optional) must be `0` (unlimited) or between `8192` and `10000000`.
+- Unknown fields are rejected. The body is at most 128 KiB.
 
 Response: `200`
 
 ```json
-{ "mode": "window" }
+{
+  "mode": "window",
+  "threshold_percent": 70,
+  "threshold_max_tokens": 131072
+}
 ```
 
 Errors:
 
 - `400` invalid settings request
 - `400` mode must be summary or window
+- `400` threshold_percent must be 0 or between 20 and 80
+- `400` threshold_max_tokens must be 0 or between 8192 and 10000000
 - `500` the setting could not be saved or read
 
 Events: none.
@@ -8898,7 +8917,7 @@ Events: none.
 
 # Gyres relay
 
-The Gyres relay lets paired devices reach this Core from outside the LAN. Core keeps one outbound WebSocket to the relay; devices open their own socket to it and talk to Core through an end-to-end encrypted tunnel (`Noise_NK_25519_ChaChaPoly_SHA256`, Core's static key pinned from `ck`). The relay sees neither requests nor access keys. Tunnelled requests go through the same authentication as direct ones. The relay is off by default and needs a Gyres account sign-in, which only this Core uses; devices never need an account.
+The Gyres relay lets paired devices reach this Core from outside the LAN. Core keeps one outbound WebSocket to the relay; devices open their own socket to it and talk to Core through an end-to-end encrypted tunnel (`Noise_NK_25519_ChaChaPoly_SHA256`, Core's static key pinned from `ck`). The relay sees neither requests nor access keys. Tunnelled requests go through the same authentication as direct ones. The relay is off by default. Using the default relay needs a Gyres account sign-in (only this Core signs in; devices never need an account); configuring a custom self-hosted relay URL can authenticate directly with a relay allowlist and/or a shared token instead.
 
 JSON responses are `application/json`. Every response from these routes sends `Cache-Control: no-store`. An error body is `{"error":"<message>","failure":{...}}` unless stated otherwise.
 
@@ -8918,13 +8937,16 @@ Response: `200`
   "state": "connected",
   "relay_id": "abcdefghijklmnopqrstuvwxyz",
   "address": "https://relay.gyres.app/c/abcdefghijklmnopqrstuvwxyz",
-  "client_key": "base64url X25519 public key"
+  "client_key": "base64url X25519 public key",
+  "has_token": false
 }
 ```
 
 - `account` is `null` when no account is signed in; it has `error` when the session needs a new sign-in.
 - `state` is `off`, `connecting`, `connected` or `error` (then `error` holds the reason). It is `off` whenever the connector is not running, which includes `enabled: true` before it has started (for example early in Core's startup) and when the relay identity could not be loaded.
 - `relay_id`, `address` and `client_key` name this Core's relay identity, created on first use.
+- `custom_url` (string, omitted when using the default relay) is the active custom relay base URL.
+- `has_token` (boolean) reports whether a self-hosted relay token is stored; the secret value is never returned.
 
 Errors: none.
 
@@ -8933,20 +8955,28 @@ Events: none.
 ### PUT /v1/relay
 
 Auth: admin
-Effect: Turns the relay on or off. Turning it on needs a signed-in account.
+Effect: Turns the relay on or off and/or configures a custom self-hosted relay URL and token. Turning on the default relay needs a signed-in account; when a custom `relay_url` is active without a custom account center (or with a `relay_token`), Core bypasses the account sign-in requirement and authenticates directly with the custom relay. Updating `relay_url` or `relay_token` restarts the relay connection cleanly when enabled.
 
-Request:
+Request: all fields are optional.
 
 ```json
-{ "enabled": true }
+{
+  "enabled": true,
+  "relay_url": "https://relay.example.com",
+  "relay_token": "optional-shared-secret"
+}
 ```
+
+- `enabled` (boolean): turns the relay on or off.
+- `relay_url` (string): custom relay base URL (`https://…` or loopback `http://…`); `""` resets to the default relay. Resetting to the default relay while enabled without a signed-in account turns the relay off.
+- `relay_token` (string): shared secret sent in the registration `credential` field for a self-hosted relay; `""` clears the stored token. Stored in a private `0600` file in Core's home, never in `config.json`.
 
 Response: `200` with the body of `GET /v1/relay`.
 
 Errors:
 
-- `409` with `{"error":"…","code":"sign_in_required"}` when turning it on without an account.
-- `400` invalid request.
+- `409` with `{"error":"…","code":"sign_in_required"}` when turning on the default relay without an account.
+- `400` invalid request or `relay_url` (for example non-loopback `http://`, unsupported scheme, userinfo, query or fragment).
 
 Events: none.
 
@@ -12067,6 +12097,88 @@ Errors:
 - `409` `{Label} owns its conversation context`
 
 Events: none.
+
+### GET /v1/sessions/{id}/context/status
+
+Auth: any key
+Effect: Returns a fast local estimate of the conversation's current context occupancy, resolved compaction threshold, and whether manual rotation or compaction is currently available. Makes no model call and does not build a context.
+
+Path: `id` session id or lane handle.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "mode": "window",
+  "tokens_estimated": 42000,
+  "threshold_tokens": 128000,
+  "context_window": 200000,
+  "threshold_percent": 80,
+  "threshold_max_tokens": 128000,
+  "has_checkpoint": false,
+  "can_compact": true,
+  "idle": true
+}
+```
+
+- `mode` is `window` or `summary`.
+- `threshold_tokens` and `context_window` are `0` when the conversation's model has no known context window.
+- `threshold_max_tokens` is `0` when no token cap is configured.
+- `can_compact` is `true` when `idle` is `true` and at least one uncovered non-notice conversation message exists after the active checkpoint or harness-switch boundary.
+
+Errors:
+
+- `404` session not found
+- `409` `{Label} owns its conversation context`
+- `500` context mode, settings, or transcript could not be read
+
+Events: none.
+
+### POST /v1/sessions/{id}/context/compact
+
+Auth: any key
+Effect: Runs an explicit manual context rotation (`window` mode) or compaction (`summary` mode) on an idle conversation, persists a display-only `contextRotation` timeline divider row, and returns the resulting checkpoint metadata and handoff text. In `window` mode, all uncovered completed messages are archived so the fresh window starts with only the handoff until the next turn.
+
+Path: `id` session id or lane handle.
+
+Request: optional JSON body (at most 8192 bytes).
+
+```json
+{
+  "mode": "window",
+  "focus": "Keep exact file paths and test commands"
+}
+```
+
+- `mode` (string, optional) overrides the mode for this compaction: `summary` or `window`. When omitted, uses the conversation's stored mode.
+- `focus` (string, optional) adds a concise focus directive to the compaction prompt (capped at 1000 runes).
+
+Response: `200`
+
+```json
+{
+  "ok": true,
+  "mode": "window",
+  "archived_messages": 14,
+  "boundary_id": "msg_abc123",
+  "tokens_before": 42000,
+  "tokens_after": 1200,
+  "summary_source": "model",
+  "handoff": "## Objective\n..."
+}
+```
+
+Errors:
+
+- `400` invalid json, `mode must be summary or window`, `no new messages to compact`, or missing model/workspace configuration
+- `404` session not found
+- `409` `{Label} owns its conversation context`, or `stop or finish the current task before rotating context`
+- `502` model compaction failed (previous checkpoint left intact)
+- `500` checkpoint or divider could not be persisted
+
+Events: `session.messages` on the conversation when the divider row is appended.
 
 ### POST /v1/sessions/{id}/context/reload
 

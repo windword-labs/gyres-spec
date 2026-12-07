@@ -1080,6 +1080,88 @@ Errors:
 
 Events: none.
 
+### GET /v1/sessions/{id}/context/status
+
+Auth: any key
+Effect: Returns a fast local estimate of the conversation's current context occupancy, resolved compaction threshold, and whether manual rotation or compaction is currently available. Makes no model call and does not build a context.
+
+Path: `id` session id or lane handle.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "mode": "window",
+  "tokens_estimated": 42000,
+  "threshold_tokens": 128000,
+  "context_window": 200000,
+  "threshold_percent": 80,
+  "threshold_max_tokens": 128000,
+  "has_checkpoint": false,
+  "can_compact": true,
+  "idle": true
+}
+```
+
+- `mode` is `window` or `summary`.
+- `threshold_tokens` and `context_window` are `0` when the conversation's model has no known context window.
+- `threshold_max_tokens` is `0` when no token cap is configured.
+- `can_compact` is `true` when `idle` is `true` and at least one uncovered non-notice conversation message exists after the active checkpoint or harness-switch boundary.
+
+Errors:
+
+- `404` session not found
+- `409` `{Label} owns its conversation context`
+- `500` context mode, settings, or transcript could not be read
+
+Events: none.
+
+### POST /v1/sessions/{id}/context/compact
+
+Auth: any key
+Effect: Runs an explicit manual context rotation (`window` mode) or compaction (`summary` mode) on an idle conversation, persists a display-only `contextRotation` timeline divider row, and returns the resulting checkpoint metadata and handoff text. In `window` mode, all uncovered completed messages are archived so the fresh window starts with only the handoff until the next turn.
+
+Path: `id` session id or lane handle.
+
+Request: optional JSON body (at most 8192 bytes).
+
+```json
+{
+  "mode": "window",
+  "focus": "Keep exact file paths and test commands"
+}
+```
+
+- `mode` (string, optional) overrides the mode for this compaction: `summary` or `window`. When omitted, uses the conversation's stored mode.
+- `focus` (string, optional) adds a concise focus directive to the compaction prompt (capped at 1000 runes).
+
+Response: `200`
+
+```json
+{
+  "ok": true,
+  "mode": "window",
+  "archived_messages": 14,
+  "boundary_id": "msg_abc123",
+  "tokens_before": 42000,
+  "tokens_after": 1200,
+  "summary_source": "model",
+  "handoff": "## Objective\n..."
+}
+```
+
+Errors:
+
+- `400` invalid json, `mode must be summary or window`, `no new messages to compact`, or missing model/workspace configuration
+- `404` session not found
+- `409` `{Label} owns its conversation context`, or `stop or finish the current task before rotating context`
+- `502` model compaction failed (previous checkpoint left intact)
+- `500` checkpoint or divider could not be persisted
+
+Events: `session.messages` on the conversation when the divider row is appended.
+
 ### POST /v1/sessions/{id}/context/reload
 
 Auth: any key

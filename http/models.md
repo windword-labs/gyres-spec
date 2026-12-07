@@ -52,17 +52,23 @@ Events: none.
 ### GET /v1/context-default
 
 Auth: admin
-Effect: Returns the context mode stored for conversations created after this read. `summary` keeps a compacted view; `window` keeps the recent window. A conversation that already has its own mode is left as it is. Anything other than `window` is reported as `summary`, including a missing value.
+Effect: Returns the default context mode for newly created conversations and the global automatic compaction threshold settings. `window` rotates into a fresh context window with a structured handoff; `summary` keeps a compacted summary plus a recent tail. A conversation that already has its own mode is left as it is. Anything other than `summary` is reported as `window`, including a missing value.
 
 Request: no body.
 
 Response: `200`
 
 ```json
-{ "mode": "summary" }
+{
+  "mode": "window",
+  "threshold_percent": 80,
+  "threshold_max_tokens": 0
+}
 ```
 
-- `mode` is `summary` or `window`.
+- `mode` is `window` or `summary`.
+- `threshold_percent` is an integer from `20` to `80` (default `80`).
+- `threshold_max_tokens` is `0` (unlimited) or an integer from `8192` to `10000000`.
 
 Errors:
 
@@ -586,26 +592,39 @@ Events: `chat_defaults.changed` when the default model changed; otherwise none.
 ### PUT /v1/context-default
 
 Auth: admin
-Effect: Stores the context mode used for conversations created after the save. Conversations that already have a mode are unchanged. Returns the same object as `GET /v1/context-default`.
+Effect: Updates the default context mode for newly created conversations and/or the global automatic compaction threshold settings. Omitted fields keep their stored values. Conversations that already have a mode are unchanged. Returns the same object as `GET /v1/context-default`.
 
 Request:
 
 ```json
-{ "mode": "window" }
+{
+  "mode": "window",
+  "threshold_percent": 70,
+  "threshold_max_tokens": 131072
+}
 ```
 
-- `mode` must be `summary` or `window`. Unknown fields are rejected. The body is at most 128 KiB.
+- `mode` (optional) must be `summary` or `window`.
+- `threshold_percent` (optional) must be `0` (reset to default `80`) or between `20` and `80`.
+- `threshold_max_tokens` (optional) must be `0` (unlimited) or between `8192` and `10000000`.
+- Unknown fields are rejected. The body is at most 128 KiB.
 
 Response: `200`
 
 ```json
-{ "mode": "window" }
+{
+  "mode": "window",
+  "threshold_percent": 70,
+  "threshold_max_tokens": 131072
+}
 ```
 
 Errors:
 
 - `400` invalid settings request
 - `400` mode must be summary or window
+- `400` threshold_percent must be 0 or between 20 and 80
+- `400` threshold_max_tokens must be 0 or between 8192 and 10000000
 - `500` the setting could not be saved or read
 
 Events: none.
