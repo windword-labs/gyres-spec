@@ -10,7 +10,7 @@ The Settings default is one provider and that provider's first active model. `GE
 { "provider_id": "acme", "model": "demo-model", "reasoning_effort": "", "speed": "" }
 ```
 
-`reasoning_effort` and `speed` are empty on this default. `speed` elsewhere is a service-tier id.
+`reasoning_effort` may be empty (the model's default) or an effort/thinking value supported by that model (such as `none`, `on`, `low`, `medium`, `high`). `speed` is empty on this default (`speed` elsewhere is a service-tier id).
 
 External agents use the provider ids `local-codex`, `local-grok`, `local-pi`, `local-claude`, `local-cursor` and `local-dsh`. They are not providers. The default model, the fallback chain and `POST /v1/complete` refuse them.
 
@@ -40,7 +40,7 @@ Response: `200`
 }
 ```
 
-- `defaults` is the Settings default: the selected provider, or else the first enabled provider that has an active model, and that provider's first active model. It is JSON `null` when no enabled provider has an active model. `reasoning_effort` and `speed` are always `""`.
+- `defaults` is the Settings default: the selected provider, or else the first enabled provider that has an active model, and that provider's first active model, along with the saved `reasoning_effort` when supported by that model (otherwise `""`). It is JSON `null` when no enabled provider has an active model. `speed` is always `""`.
 - `effective` is the same object when `defaults` is set. When `defaults` is null, it is the first provider row of `GET /v1/models`, with empty `reasoning_effort` and `speed`. When that list has no provider row, `provider_id` is empty and `model` is the configured connection's model, or `""`.
 
 Errors:
@@ -208,7 +208,11 @@ Response: `200`
       "images_supported": true,
       "image_input": true,
       "reasoning": true,
-      "reasoning_levels": ["low", "high"]
+      "reasoning_levels": ["low", "high"],
+      "reasoning_efforts": ["low", "high"],
+      "thinking_format": "openai_effort",
+      "thinking_mode": "levels",
+      "thinking_source": "provider"
     }
   ],
   "current": "demo-model",
@@ -236,8 +240,8 @@ Response: `200`
 - `provider_id` and `model` identify the row. `provider_name` is the provider's name, or its id when the name is empty. For an external agent it is `Codex (local)`, `Grok (local)`, `pi (local)`, `Claude (local)`, `Cursor (local)` or `dsh (local)`. `name` is the display name, or `model` when none was stored.
 - `provider_host` is the hostname of the provider's base URL, lowercased, without port, path or credentials. Omitted when the URL has no host. External-agent rows omit it.
 - `limits.context_window` and `limits.max_output` are token counts. Either number is omitted when unknown, so `limits` may be `{}`. `limits_source` is `manual` (set on the provider), `provider` (from the last model fetch), `catalog` (a known model id) or `unknown`. External-agent rows send `limits` `{}` and `limits_source` `""`.
-- `images_supported` is the owner's image switch for that model. Absent means the owner has not set it. Core enforces this on send: images reach the model only when it is `true`; otherwise each image in the request is replaced by a text placeholder (the conversation keeps the images). `image_input` is that switch when it is set, otherwise what the provider's model list said. `reasoning` and `reasoning_levels` come from that list. All three are omitted when unknown.
-- `reasoning_efforts` is the effort values a request may send, with `default_reasoning_effort` when the agent has one. On a provider row it is `reasoning_levels`, with no `default_reasoning_effort` (unset effort sends none, the model's own default). External-agent rows include them when the agent reported any. Both are omitted when empty.
+- `images_supported` is the owner's image switch for that model. Absent means the owner has not set it. Core enforces this on send: images reach the model only when it is `true`; otherwise each image in the request is replaced by a text placeholder (the conversation keeps the images). `image_input` is that switch when it is set, otherwise what the provider's model list said. `reasoning` and `reasoning_levels` come from that list (or the offline model catalog / manual override for `reasoning`). All three are omitted when unknown.
+- `reasoning_efforts` is the effort or thinking values a request may send (for example `["none", "low", "medium", "high"]`, `["none", "on"]`, or `["low", "medium", "high"]`), with `default_reasoning_effort` when an external agent has one. On a provider row, Core resolves `reasoning_efforts`, `thinking_format` (`openai_effort`, `enable_thinking`, `thinking_object`, `anthropic_thinking`, or `none`), `thinking_mode` (`levels`, `toggle`, or `none`), and `thinking_source` (`manual`, `provider`, or `catalog`) across three layers: per-model `model_thinking` override, live `/models` `supported_reasoning_levels`, and the offline catalog plus known provider/endpoint dialects. Unverified custom endpoints with no live levels and no override omit `reasoning_efforts` and `thinking_format` so Core never sends unverified thinking parameters. External-agent rows include `reasoning_efforts` when the agent reported any. Empty fields are omitted.
 - Plugin rows (a plugin's [`models_from`](../../docs/plugins.md#models-from-a-resident-process) models, while the plugin is enabled) have `provider_id` `plugin:<plugin name>`, `provider_name` the plugin name, `model` and `name` as the plugin listed them, no `provider_host`, `images_supported` and `image_input` from its `input`, `reasoning`, `reasoning_levels` and `reasoning_efforts` from its listing, and `limits_source` `provider`. They follow the external-agent rows. `plugins.changed` means the plugin rows may have changed.
 - `service_tiers` is `[{id, name, description}]` and `default_service_tier` is one of those ids. Only Codex rows carry them, and only when the check reported tiers. `id` is the value to send as `speed` on a conversation.
 - Claude rows include `images_supported: true`.
@@ -318,7 +322,7 @@ Response: `200`
 - `protocol` is what `POST /v1/provider-settings/fetch` calls. `api_format` is `chat_completions` or `responses`, and is omitted when unset. Unset means chat completions.
 - `enabled` with an empty `base_url` is refused on save. `base_url` is an `http` or `https` URL with a host and with no user name, password, query or fragment.
 - `api_key` is never in a response. `has_key` is true when a key is stored for the provider. `available` is the last fetched id list. `active` is the models chat may use, in order; the first entry is that provider's contribution to the Settings default. Either list is JSON `null` when missing. Empty maps are omitted.
-- `model_names` maps a model id to a display name. `model_images` maps a model id to whether the owner allows images. `image_transport` is `inline` or `files`, and is omitted when unset. `files` is allowed only with `api_format` `responses`.
+- `model_names` maps a model id to a display name. `model_images` maps a model id to whether the owner allows images. `model_thinking` maps a model id to a thinking wire protocol override: `none`, `openai_effort`, `enable_thinking`, `thinking_object`, or `anthropic_thinking` (omitted or `""` means auto-detect). `image_transport` is `inline` or `files`, and is omitted when unset. `files` is allowed only with `api_format` `responses`.
 - `model_limits` maps a model id to `{context_window, max_output}`. A saved limit must have `context_window` from 4096 to 10000000 and `max_output` from 0 to 10000000. `detected_model_limits` and `detected_models` are what the last fetch reported. `detected_models` values use `name`, `vendor`, `image_input`, `reasoning` and `reasoning_levels`, each omitted when the fetch did not say.
 - `revision` is 64 hexadecimal characters. It changes when the providers change, and when the connection copied from the selected provider changes. `PUT` must send the value from this response.
 
@@ -542,7 +546,11 @@ Response: `200`
       "vendor": "acme",
       "image_input": true,
       "reasoning": true,
-      "reasoning_levels": ["low", "high"]
+      "reasoning_levels": ["low", "high"],
+      "reasoning_efforts": ["low", "high"],
+      "thinking_format": "openai_effort",
+      "thinking_mode": "levels",
+      "thinking_source": "provider"
     }
   }
 }
@@ -572,11 +580,11 @@ Request:
 ```
 
 - `provider_id` and `model` are required. The model must be an active model of an enabled provider. An external agent is refused.
-- `reasoning_effort` and `speed` must be empty. Unknown fields are ignored. The body is at most 4096 bytes.
+- `reasoning_effort` may be empty (model default) or any entry offered in that model's `reasoning_efforts`. `speed` must be empty. Unknown fields are ignored. The body is at most 4096 bytes.
 
 Response: `200`
 
-The body is the `GET /v1/chat-defaults` object after the save. `defaults` and `effective` are the saved provider and model, with empty `reasoning_effort` and `speed`.
+The body is the `GET /v1/chat-defaults` object after the save. `defaults` and `effective` carry the saved provider, model, and `reasoning_effort`, with empty `speed`.
 
 Errors:
 
@@ -584,7 +592,8 @@ Errors:
 - `400` provider_id and model are required
 - `400` the default model must be a model of a provider, not an external agent
 - `400` unknown or unavailable model
-- `400` reasoning_effort and speed currently require an external agent model
+- `400` unsupported reasoning_effort for this model
+- `400` speed currently requires an external agent model
 - `500` Core has no home directory, or the setting could not be saved
 
 Events: `chat_defaults.changed` when the default model changed; otherwise none.
@@ -758,7 +767,7 @@ To save one switch at once while other edits are unsaved, send the last saved do
 - Provider `id` values are non-empty and unique, and none is `local-codex`. `selected_id` is empty or one of those ids.
 - `base_url` is empty only when `enabled` is false. When set, it is `http` or `https`, has a host, and has no user name, password, query or fragment.
 - `api_format` is empty, `chat_completions` or `responses`. `image_transport` is empty, `inline` or `files`, and `files` requires `responses`.
-- Every `model_limits` entry has `context_window` from 4096 to 10000000 and `max_output` from 0 to 10000000. A `model_images` key must be a non-empty model id.
+- Every `model_limits` entry has `context_window` from 4096 to 10000000 and `max_output` from 0 to 10000000. A `model_images` or `model_thinking` key must be a non-empty model id, and each `model_thinking` value must be `""`, `none`, `openai_effort`, `enable_thinking`, `thinking_object`, or `anthropic_thinking` (empty values are stripped on save).
 - Unknown fields are rejected, including a second JSON value after the object. The body is at most 2 MiB.
 
 Response: `200`
