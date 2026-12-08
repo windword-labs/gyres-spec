@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v0.141.8. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v0.141.9. Source of each part is marked.
 
 
 <!-- file: README.md -->
