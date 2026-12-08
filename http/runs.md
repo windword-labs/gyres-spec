@@ -167,7 +167,7 @@ A hold lasts 2 minutes and is kept only in memory. Another `hold` refreshes it. 
 ### GET /v1/events
 
 Auth: any key
-Effect: Opens the Core-wide notification stream of the caller's user. The first frame is `ready`. Notifications that name a conversation reach only its owner; `bot.changed`, `peers.changed`, `schedules.changed` and `project_list.changed` reach only the first user of the Core; the others reach every user. The stream then forwards notifications until the client disconnects or Core closes it (Core is reloading). There is no resume cursor: connect again. The server does not read a last-event id. If this client falls behind, a later frame is `resync`; refetch anything you were watching. Frames and fields are in [Events](../events.md).
+Effect: Opens the Core-wide notification stream of the caller's user. The first frame is `ready`. Notifications that name a conversation reach only its owner; `bot.changed`, `peers.changed`, `schedules.changed`, `triggers.changed` and `project_list.changed` reach only the first user of the Core; the others reach every user. The stream then forwards notifications until the client disconnects or Core closes it (Core is reloading). There is no resume cursor: connect again. The server does not read a last-event id. If this client falls behind, a later frame is `resync`; refetch anything you were watching. Frames and fields are in [Events](../events.md).
 
 Request: no body.
 
@@ -641,7 +641,7 @@ Events: none.
 
 ### GET /v1/sessions/{id}/elicitations
 
-Auth: any key (first user only)
+Auth: any key (conversation owner)
 Effect: Lists pending MCP elicitation requests a live turn is waiting on for this conversation. A new elicitation is also announced as `session.elicitation` on `GET /v1/events` and `mcp_elicitation` on the run stream. The list is empty when nothing is waiting. Elicitations live only in memory; a restart or call cancellation drops them and they are never auto-accepted.
 
 Path: `id` conversation handle.
@@ -1259,8 +1259,8 @@ Events: run stream `user_question` again, with the moved `deadline`, when it mov
 
 ### POST /v1/sessions/{id}/elicitations/{eid}
 
-Auth: any key (first user only)
-Effect: Submits the owner's response to one pending MCP elicitation request. The live MCP tool call continues with this response. For `"form"` mode with `action: "accept"`, `content` is validated against `requested_schema` before resolving; validation errors leave the elicitation pending so the owner can correct the input.
+Auth: any key (conversation owner)
+Effect: Submits the conversation owner's response to one pending MCP elicitation request. The live MCP tool call continues with this response. For `"form"` mode with `action: "accept"`, `content` is validated against `requested_schema` before resolving; validation errors leave the elicitation pending so the user can correct the input.
 
 Path: `id` conversation handle. `eid` the elicitation `id` from `GET …/elicitations`.
 
@@ -1287,7 +1287,6 @@ Errors:
 - `400` invalid json
 - `400` invalid elicitation action
 - `400` elicitation content does not match requested schema
-- `403` only the first user of this Core can use this
 - `404` session not found
 - `404` elicitation does not belong to this session
 - `409` elicitation not found
@@ -1298,8 +1297,8 @@ Events: run stream `mcp_elicitation_resolved`.
 
 ### GET /v1/sessions/{id}/mcp-apps/{snapshot}
 
-Auth: any key (first user only)
-Effect: Returns one read-only MCP App snapshot captured when an MCP tool call returned a `ui://` resource in this conversation, together with whether its MCP server is currently connected.
+Auth: any key (conversation owner)
+Effect: Returns one read-only MCP App snapshot captured when an MCP tool call returned a `ui://` resource in this conversation, together with whether its MCP server is currently connected for the calling user.
 
 Path: `id` conversation handle. `snapshot` the `snapshot_id` from the tool result's `details.mcp_app`.
 
@@ -1331,7 +1330,6 @@ Response: `200`
 
 Errors:
 
-- `403` only the first user of this Core can use this
 - `404` session not found
 - `404` MCP app snapshot not found
 - `503` MCP unavailable
@@ -1340,8 +1338,8 @@ Events: none.
 
 ### POST /v1/sessions/{id}/mcp-apps/{snapshot}/call
 
-Auth: any key (first user only)
-Effect: Proxies an interactive `tools/call` request from a rendered MCP App back to the same MCP server that produced `snapshot`. Tools on any other MCP server and native tools are unreachable. Execution is always gated by the conversation's normal approval policy and grants (creating a pending approval card when not already granted).
+Auth: any key (conversation owner)
+Effect: Proxies an interactive `tools/call` request from a rendered MCP App back to the same MCP server (owned by the calling user) that produced `snapshot`. Tools on any other MCP server and native tools are unreachable. Execution is always gated by the conversation's normal approval policy and grants (creating a pending approval card when not already granted).
 
 Path: `id` conversation handle. `snapshot` the `snapshot_id` from the tool result's `details.mcp_app`.
 
@@ -1374,7 +1372,6 @@ Response: `200`
 Errors:
 
 - `400` invalid json, missing tool name, or non-object tool arguments
-- `403` only the first user of this Core can use this
 - `403` MCP tool is not allowed by server filter
 - `403` tool execution was denied by approval policy or owner decision
 - `404` session not found

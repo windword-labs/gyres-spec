@@ -112,7 +112,7 @@ Response: `200`
 - Each available folder in `status.directories` (not the library) has `git` when it is inside a git work tree: `branch` (`""` on a detached HEAD), `dirty` (changed and untracked paths, `0` when clean), `ahead` and `behind` (commits against the branch's upstream as last fetched; `0` without an upstream). Core reads it with one local `git status`, never fetches, waits at most 2 seconds per folder and reuses an answer for 10 seconds, so `ahead`/`behind` lag until something fetches. `git` is absent when the folder is not in a repository, git is not installed, or git did not answer in time. Only this route fills it.
 
 - `projects` is the saved projects in the order they were saved, each with `status`. An empty Core returns `[]`.
-- Each project may also carry its Bot fields, each present only when set: `lead_bot_id` (the project's lead Bot, a specialist bound to the project, see the Bot list in Bot), `coordinator_session_id` (the project's current Coordinator chat: its lead Bot's main chat, see `POST /v1/projects/{project}/coordinator`), `bot_hidden` (true: the owner hid the project from the main project list; a client shows it in a folded hidden group with its conversations; nothing else changes) and `coordinator_provider_id`, `coordinator_model` and `coordinator_reasoning_effort` (the model the project's Coordinator chats run on: its lead Bot's Bot model; absent: the Settings default).
+- Each project may also carry its archive and compatibility fields, each present only when set: `archived` (true: the owner archived the project; it leaves the active project list while keeping its folders, library, memory, conversations, schedules and triggers intact; its conversations are not marked archived and are not deleted by archived-conversation cleanup), `archived_at` (UTC RFC 3339 timestamp set when archived and cleared when unarchived), `bot_hidden` (mirrored legacy alias of `archived` for older clients), `lead_bot_id`, `coordinator_session_id`, and `coordinator_provider_id`, `coordinator_model` and `coordinator_reasoning_effort`.
 - `host_os` is the operating system of the machine running Core, such as `darwin`, `linux`, or `windows`.
 
 Errors:
@@ -141,7 +141,7 @@ Request:
 - `folderless` (boolean) true creates a project with no folders. `primary` and every entry of `roots` must then be empty or absent. Core sets `primary` and `roots` to the new library path in the response.
 - Without `folderless`, `primary` (string) is the main directory. `roots` (array of strings) lists additional directories. Each path is trimmed, then `.`, `..`, and extra separators are removed. It must be an absolute directory on the machine running Core and must be listable. The same path is kept once. At most 32 directories, including the primary. Optional `worktrees_dir` (string, absolute directory path on the Core host, omitted when empty) overrides the base directory for Core-managed git worktrees created for this project; refused on folderless projects.
 - A project may be saved again later under a name it already has even when another project also has that name. Any other save that matches another project's name is refused.
-- Optional visibility field: `bot_hidden` (boolean). Legacy `lead_bot_id` (non-empty) is refused (`400`) now that Projects and Bots are independent. `coordinator_session_id` is ignored.
+- Optional archive fields: `archived` (boolean) or its legacy alias `bot_hidden` (boolean). Setting either mirrors both fields and manages `archived_at` (`archived` takes precedence if both are sent). Legacy `lead_bot_id` (non-empty) is refused (`400`) now that Projects and Bots are independent. `coordinator_session_id` is ignored.
 
 Response: `200`
 
@@ -182,7 +182,7 @@ Request:
 - Same object and limits as `POST /v1/projects`. The id in the body is ignored; the path id is the project being saved.
 - Omitted `folderless` means false. A project without folders is returned with `primary` and `roots` set to the library. Sending that object back is rejected. To save it again without folders, send `folderless: true`, `primary` `""`, and `roots` `[]`.
 - The Bot fields are optional as for create: an omitted one keeps its saved value, so a client that edits only the name and folders never changes them. The Coordinator chat is kept.
-- A body with only Bot fields (no `name`, `primary`, `roots` or `folderless`), such as `{"bot_hidden": true}`, changes those fields alone and does not check the folders again, so it works while a folder is missing.
+- A body with only archive or Bot fields (no `name`, `primary`, `roots` or `folderless`), such as `{"archived": true}` or `{"bot_hidden": true}`, changes those fields alone and does not check the folders again, so it works while a folder is missing.
 
 Response: `200`
 
@@ -354,7 +354,7 @@ Response: `200`
 }
 ```
 
-- `projects` lists the projects that have something waiting first (`attention_count` above 0), then the others, each group by `last_activity`, newest first. `id`, `name`, `folderless`, `available`, `bot_hidden`, `coordinator_session_id`, `running` and `run_state` are as in the `projects` of `GET /v1/bot`; hidden projects are included with `bot_hidden`.
+- `projects` lists the projects that have something waiting first (`attention_count` above 0), then the others, each group by `last_activity`, newest first. `id`, `name`, `folderless`, `available`, `archived`, `archived_at`, `bot_hidden`, `coordinator_session_id`, `running` and `run_state` are as in the `projects` of `GET /v1/bot`; archived projects are included with `archived` and `bot_hidden`.
 - `link_kinds`, present when one or more active plugins declare external link kinds, maps each kind slug (such as `pr`) to its client-facing metadata (`kind`, `label`, `labels`, `waiting_label`, `waiting_labels`, `closed_label`, `closed_labels`, `closed_hint`, `closed_hints`).
 - `attention_count` is the number of entries; `counts` splits it by kind, every kind present. `attention` lists them, at most 20 (the counts cover all of them), approvals first, then `owner`, `failed` and `merge`, each kind by `at`, newest first:
   - `approval`: a worker of the project (as in `GET /v1/projects/{project}/activity`) with `waiting_approval`, once per worker, with `task_id`, `executor` and the waiting `approval_ids` (see `GET /v1/approvals`); `at` is when the oldest of them was asked. A project chat (its Coordinator, a parallel or side chat) waiting on an approval is listed the same way without `task_id`, titled with the project's name. Each approval is listed once.

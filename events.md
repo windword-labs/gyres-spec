@@ -62,7 +62,7 @@ Sent once when the stream opens, before any other frame.
   "version": "1.4.0",
   "instance_id": "0123456789abcdef0123456789abcdef",
   "storage_space": { "data": "ok", "home": "low" },
-  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed", "skills.changed", "open_artifact.open", "open_artifact.wake_draft"]
+  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed", "skills.changed", "open_artifact.open", "open_artifact.wake_draft", "triggers.changed"]
 }
 ```
 
@@ -180,6 +180,18 @@ A schedule plan or a schedule execution was saved or removed.
 No `session_id`.
 
 Refetch: `GET /v1/schedules`.
+
+### triggers.changed
+
+An event trigger was created, updated, deleted, polled, or delivered events. Optional: listed in `ready.publishes`.
+
+```json
+{ "type": "triggers.changed" }
+```
+
+No `session_id`.
+
+Refetch: `GET /v1/triggers`.
 
 ### chat_defaults.changed
 

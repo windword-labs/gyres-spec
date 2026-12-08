@@ -59,6 +59,7 @@ latest Gyres release only; breaking changes are listed in
   - [Projects and skills](http/projects.md)
   - [Runs: sending, streaming, stopping](http/runs.md)
   - [Scheduled tasks](http/schedules.md)
+  - [Event triggers](http/triggers.md)
   - [Conversations](http/sessions.md)
   - [Storage, export and import](http/storage.md)
   - [System](http/system.md)

@@ -552,7 +552,7 @@ Events: `plugins.changed` on success. A `500` from the scan after the directory 
 ### GET /v1/mcp
 
 Auth: any key
-Effect: Lists every MCP server and the tools it has discovered. Secrets are not included. Nothing is changed.
+Effect: Lists the calling user's MCP servers and the tools each has discovered, plus whether the caller may configure local stdio servers (`allow_local`). The first user's list also includes the built-in browser and active plugin-declared MCP servers; other users see only their own configured remote MCP servers. Secrets are not included. Nothing is changed.
 
 Request: no body.
 
@@ -560,6 +560,8 @@ Response: `200`
 
 ```json
 {
+  "allow_local": true,
+  "integrations_url": "https://integrations.gyres.app",
   "servers": [
     {
       "id": "0123456789abcdef0123456789abcdef",
@@ -575,24 +577,31 @@ Response: `200`
       "state": "authorization_required",
       "tools": [],
       "has_secrets": false,
-      "auth_url": "https://192.0.2.20/authorize?state=once"
+      "auth_url": "https://192.0.2.20/authorize?state=once",
+      "health": {
+        "status": "needs_reauth"
+      }
     }
   ]
 }
 ```
 
+- `allow_local` is true for the first user and false for other users. Other users may only configure `remote` servers.
+- `integrations_url` is the base URL of the stateless OAuth broker used by connectors that set `oauth_provider`.
 - Servers are sorted by `id`.
 - `id` is 1 to 64 characters: a lowercase letter or digit, then lowercase letters, digits or `-`. An id this route creates is 32 hex characters. A plugin server's id starts with `plugin-`, and `plugin` is the plugin name. Its `name` is `plugin/server`. Those servers appear while the plugin is running and are not editable here.
 - `kind` is `local`, `remote` or `builtin`. `local` has `command`, `args` and `cwd` (an absolute directory). `remote` has `url` (`http` or `https`, no user info, no fragment). `builtin` has `builtin`. The built-in browser uses `builtin` `browser`.
-- `enabled` is the stored switch. `timeout_seconds` is 1 to 3600. `include`, when present, is the only tool names that are offered; omitted or empty means all of them. `oauth` is only for `remote`. `redirect_url` and `client_id` belong to OAuth.
+- `enabled` is the stored switch. `timeout_seconds` is 1 to 3600. `include`, when present, is the only tool names that are offered; omitted or empty means all of them. `oauth` is only for `remote`. `oauth_provider`, when present (`slack`, `asana`, `hubspot`, `box`, or `github`), delegates OAuth start, exchange and refresh to the stateless integrations broker instead of direct dynamic client registration; it cannot be combined with `client_id`. `redirect_url` and `client_id` belong to OAuth (`redirect_url` may be empty when `oauth_provider` is set to use the broker's manual copy-paste callback page).
+- `approval_mode` is the opt-in per-connector approval preset: omitted or `ask` (default; normal per-call approvals), `read_only` (pre-approves tools explicitly annotated read-only and non-destructive), or `allow_all` (pre-approves all tools on this connector). Untrusted peer turns and `unattended: deny` always stay enforced regardless of `approval_mode`.
 - `revision` changes on every successful `PUT`. Send it back on the next save.
 - `state` is `disabled` when `enabled` is false. Otherwise `disconnected`, `queued`, `connecting`, `connected`, `authorization_required` or `error`.
 - `error` is present when the last connection failed. Secret text in it is replaced with `[redacted]`. An OAuth failure is replaced with a short sentence: registration refused, authorization required, authorization expired, timed out, or a generic OAuth failure.
-- `tools` is `{ "name", "description", "enabled" }` in the server's order. `enabled` is false when `include` leaves that tool out.
+- `tools` is `{ "name", "description", "enabled", "read_only"? }` in the server's order. `enabled` is false when `include` leaves that tool out. `read_only` is true when the tool is explicitly annotated read-only and not destructive (omitted otherwise).
 - `has_secrets` is true when environment values, headers, a client secret, or a plugin secret is stored. The values are not returned.
 - `defer` is how the server's tools reach the model: omitted (automatic), `always` or `never`. A deferred server's tools are not sent with every model request; the model finds them by searching first.
 - `deferral` is present while the server is connected: `{ "deferred", "reason", "tools", "tokens", "limit"? }`. `tools` counts the offered tools and `tokens` estimates their definitions (JSON bytes / 4). `reason` is `browser` (the built-in browser is always deferred), `always`, `never`, `tools` or `tokens` (automatic: more than `limit` tools, or more than `limit` estimated tokens) or `small` (automatic: under both limits; currently 15 tools and 8,000 tokens).
 - `auth_url` is present while an authorization is waiting. Open it, then `POST /v1/mcp/{server}/callback` with the redirect URL if Core did not receive it.
+- `health` reports operational and OAuth token health: `{ "status", "expires_at"?, "has_refresh_token"?, "last_connected_at"?, "scopes"?, "account"? }`. `status` is `healthy`, `expiring_soon` (connected OAuth token without refresh expiring within 24 hours), `needs_reauth` (waiting for authorization, OAuth auth/expired/client error, or expired non-refreshable token), `error`, `disconnected`, or `disabled`. `expires_at` and `last_connected_at` are UTC RFC3339 timestamps when known. `scopes` lists granted or configured OAuth scopes sorted lexicographically. `account` (`{ "email"?, "name"?, "workspace"?, "subject"? }`) carries best-effort claims parsed offline from an OAuth ID token or JWT access token and is omitted for opaque tokens. Secrets and raw tokens are never returned.
 
 Errors:
 
@@ -603,7 +612,7 @@ Events: none.
 ### PUT /v1/mcp
 
 Auth: any key
-Effect: Creates or replaces one MCP server, then starts it when `enabled` is true. The response is the full list, including a new `revision`. Plugin servers and the built-in browser have extra refusals below.
+Effect: Creates or replaces one MCP server for the calling user, then starts it when `enabled` is true. The response is that user's full list, including a new `revision`. Only the first user may configure `local` or `builtin` servers; other users may configure `remote` servers only. Plugin servers and the built-in browser have extra refusals below.
 
 Request:
 
@@ -631,9 +640,11 @@ At most 1 MiB.
 
 - `config` is the server. Empty `id` creates one and assigns a 32-hex id. Empty `timeout_seconds` becomes 120. `name` is required, at most 100 characters, and not blank.
 - On update, `revision` must be the current one. A mismatch means another save won: reload and retry. A `revision` on an id that does not exist is refused.
-- Omit `secrets` to keep the previous secrets and, when kind, URL, client id, redirect URL and the OAuth flag are unchanged, the saved OAuth login. Send `secrets` to replace them and drop that login. Header names and values must not contain CR or LF. OAuth cannot be combined with an `Authorization` header.
+- Omit `secrets` to keep the previous secrets and, when kind, URL, client id, OAuth provider, redirect URL and the OAuth flag are unchanged, the saved OAuth login. Send `secrets` to replace them and drop that login. Header names and values must not contain CR or LF. OAuth cannot be combined with an `Authorization` header.
 - `defer` is omitted, `always` or `never`.
-- The built-in browser must stay enabled, with no `include`, no `defer`, no OAuth and no secrets. It cannot be replaced by a different server, and a second browser cannot be added.
+- `approval_mode` is omitted, `ask`, `read_only` or `allow_all`. Changing `approval_mode` preserves saved OAuth login and secrets.
+- `oauth_provider` is omitted or one of `slack`, `asana`, `hubspot`, `box`, `github`; requires `kind: "remote"`, `oauth: true`, and empty `client_id`.
+- The built-in browser must stay enabled, with no `include`, no `defer`, no non-default `approval_mode`, no OAuth, no `oauth_provider` and no secrets. It cannot be replaced by a different server, and a second browser cannot be added.
 - `plugin` must be empty. An id starting with `plugin-`, or an existing plugin server, is refused.
 
 Response: `200` the `GET /v1/mcp` body. Connection continues after the response; read again for `state`.
@@ -649,8 +660,12 @@ Errors: every body is `{"error":"<message>"}` with no `failure` object.
 - `400` unknown MCP kind
 - `400` OAuth requires remote MCP
 - `400` OAuth requires a valid redirect URL
+- `400` unknown OAuth provider
+- `400` OAuth provider requires remote OAuth MCP
+- `400` choose an OAuth provider or a custom Client ID, not both
 - `400` empty tool filter
 - `400` defer must be empty, always or never
+- `400` approval_mode must be empty, ask, read_only or allow_all
 - `400` MCP configuration changed; reload before saving
 - `400` MCP no longer exists
 - `400` a plugin's MCP server is managed on its plugin card
@@ -660,6 +675,8 @@ Errors: every body is `{"error":"<message>"}` with no `failure` object.
 - `400` the built-in browser cannot be turned off, filtered, given a `defer` setting, given secrets, or given OAuth; the message is `内置浏览器始终启用，全部工具可用，无需配置凭据或授权`
 - `400` the built-in browser cannot be replaced; the message is `内置浏览器不可替换`
 - `400` a browser server already exists; the message is `内置浏览器已存在`
+- `403` only the first user can configure local MCP servers
+- `403` only the first user can configure built-in MCP servers
 - `503` MCP unavailable
 
 Events: none.
@@ -667,7 +684,7 @@ Events: none.
 ### POST /v1/mcp/{server}/{action}
 
 Auth: any key
-Effect: `connect` queues a connection. `authorize` does the same and, when the server needs OAuth, produces an `auth_url` for a later read. `callback` delivers the redirect URL for a pending authorization. All three return the server list. The connection itself finishes in the background.
+Effect: Operates on one of the calling user's MCP servers. `connect` queues a connection. `authorize` does the same and, when the server needs OAuth, produces an `auth_url` for a later read. `callback` delivers the redirect URL for a pending authorization. All three return the calling user's server list. The connection itself finishes in the background.
 
 Path: `server` the server id. `action` is `connect`, `authorize` or `callback`.
 
@@ -701,7 +718,7 @@ Events: none.
 ### DELETE /v1/mcp/{server}
 
 Auth: any key
-Effect: Removes one server, its secrets and its saved OAuth login, and disconnects it. Returns the remaining list.
+Effect: Removes one of the calling user's servers, its secrets and its saved OAuth login, and disconnects it. Returns the calling user's remaining list.
 
 Path: `server` the server id.
 

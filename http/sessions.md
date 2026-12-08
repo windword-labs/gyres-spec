@@ -101,11 +101,13 @@ Without `all` or `parent` the list is unchanged, and so is `GET /v1/bot`'s `chat
   "first_message": "Sketch the layout",
   "title": "Layout",
   "archived_at": "2026-10-14T13:00:00.000Z",
-  "bytes": 18432
+  "bytes": 18432,
+  "project_id": "3f1a2b4c-5d6e-7890-abcd-ef1234567890",
+  "project_name": "Demo"
 }
 ```
 
-`bytes` is roughly what deleting the conversation frees, including files kept with it beyond the transcript. There is no `path`, `running`, `run_state`, `unseen`, `pinned_at`, `workspace`, or `origin`.
+`bytes` is roughly what deleting the conversation frees, including files kept with it beyond the transcript. `project_id` and `project_name` are present when the conversation is bound to a project (`project_name` is omitted if that project was removed). `bot_id` is included on unified queries when the conversation belongs to a Bot. There is no `path`, `running`, `run_state`, `unseen`, `pinned_at`, `workspace`, or `origin`.
 
 ## Timeline
 
