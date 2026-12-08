@@ -10,7 +10,7 @@ JSON responses are `application/json`. Every response from these routes sends `C
 
 ### GET /v1/pairing/{id}/status
 
-Auth: admin
+Auth: admin (or loopback host credential for `gyresd pair`)
 Effect: Reports whether this pairing code is still waiting, has been redeemed, or is no longer usable. An unknown id is reported as expired.
 
 Path: `id` pairing id returned when the code was created.
@@ -41,7 +41,7 @@ Events: none.
 
 ### POST /v1/pairing
 
-Auth: admin
+Auth: admin (or loopback host credential for `gyresd pair`)
 Effect: Creates one pairing code and the address a device should use to reach this Core. When no such address can be named, nothing is created.
 
 Request: no body, or
@@ -135,7 +135,7 @@ Events: none.
 
 ### DELETE /v1/pairing/{id}
 
-Auth: admin
+Auth: admin (or loopback host credential for `gyresd pair`)
 Effect: Cancels an unused pairing code so it can no longer be redeemed and no longer counts toward the limit of 5. A code already redeemed is left redeemed. An unknown or already expired id is still a success.
 
 Path: `id` pairing id returned when the code was created.
