@@ -1191,35 +1191,37 @@ Events: none.
 ### PUT /v1/bot/channels/{kind}
 
 Auth: admin
-Effect: Sets up the primary's instance of a kind that is not configured yet (creating the instance, bound to the primary), switches a configured one on or off, or replaces its display override. A setup and a display change cannot be in the same body. The display override applies whether or not the kind is configured, and it survives deleting the credentials.
+Effect: Sets up the primary's instance of a kind that is not configured yet (creating the instance, bound to the primary), replaces credentials on a configured instance when `replace: true` is passed, switches a configured one on or off, or replaces its display override. A setup or credential replacement and a display change cannot be in the same body. The display override applies whether or not the kind is configured, and it survives deleting the credentials.
 
 Path: `kind` is `feishu` or `discord`.
 
 Request:
 
-Feishu setup, only while Feishu is not configured. Unknown fields are rejected. The body is at most 131072 bytes.
+Feishu setup (or credential replacement with `replace: true` on a configured instance). Unknown fields are rejected. The body is at most 131072 bytes.
 
 ```json
 {
   "brand": "feishu",
   "app_id": "cli_example",
   "app_secret": "...",
-  "enabled": true
+  "enabled": true,
+  "replace": false
 }
 ```
 
 - `brand` (string, optional). `feishu` or `lark`. Omitted is stored as `feishu`. Lark makes Core's own messages in this channel English; Feishu uses Chinese.
 - `app_id` and `app_secret` (strings, required). Trimmed. The secret is stored and never returned.
-- `enabled` (bool, optional). Omitted or true connects immediately. False stores the credentials disconnected.
+- `enabled` (bool, optional). Omitted or true connects immediately on initial setup; on `replace: true`, omitting `enabled` preserves the current enabled state. False stores the credentials disconnected.
+- `replace` (bool, optional). Must be `true` to update credentials on an already-configured instance (omitted/false returns `409`). When replacing credentials for the same `brand` and `app_id`, the bound owner is preserved; switching to a different app issues a new `claim_code`. Passing `replace: true` on an unconfigured instance returns `404`.
 
-Discord setup, only while Discord is not configured. Unknown fields are rejected.
+Discord setup (or credential replacement with `replace: true` on a configured instance). Unknown fields are rejected.
 
 ```json
-{ "token": "...", "enabled": true }
+{ "token": "...", "enabled": true, "replace": false }
 ```
 
 - `token` (string, required). Surrounding whitespace is removed, and a leading `Bot ` prefix is removed regardless of letter case. The token is stored and never returned. Discord is asked who the bot is; the response then carries `bot_name`, `application_id`, and `invite_url`.
-- `enabled` (bool, optional). Same meaning as for Feishu.
+- `enabled` and `replace` (bool, optional). Same meaning as for Feishu; rotating the token for the same `application_id` preserves the bound owner, while switching to a different bot issues a new `claim_code`.
 
 Switch, only when that kind is configured. The body is exactly this one field:
 

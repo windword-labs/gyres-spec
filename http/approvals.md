@@ -6,18 +6,20 @@ A failed request uses the JSON error body: `error` is the message named below.
 
 Request `id` and grant `id` are 32 lowercase hex characters. Timestamps are UTC.
 
-`config.mode` is the attended policy: `ask`, `edit` or `allow`. The initial value is `ask`. `config.unattended` is the policy for a call with `unattended` true (a scheduled run), used instead of `mode`: `deny`, `wait` or `allow`. The initial value is `deny`.
+`config.mode` is the attended policy: `ask`, `edit`, `auto` or `allow`. The initial value is `ask`. `config.unattended` is the policy for a call with `unattended` true (a scheduled run), used instead of `mode`: `deny`, `wait`, `auto` or `allow`. The initial value is `deny`. `config.allow_quick_bypass` (boolean, default `true`) controls whether frontends allow switching directly to `allow` (Bypass) from the conversation composer quick picker. `config.auto_reviewer_model` (string, optional, `provider_id/model`) selects the Core provider model used to review gray-zone calls in `auto` mode; when empty or omitted, Core uses the conversation's own model at its lowest effort.
 
 - `ask` asks, unless a grant covers the call.
 - `edit` does the same, and also allows `write` and `edit` when the target file is inside the conversation's working directory or a workspace root. It does not by itself allow other tools.
+- `auto` evaluates each call through three layers: hard redlines (such as `computer_use`, un-presetted write MCP tools, writes outside workspace roots, privilege escalation, remote script pipes, destructive `rm`, force `git push`, `git reset --hard`, `git clean -f`, and sensitive credential paths) always escalate to a pending card; safe deterministic workspace edits and read-only or local dev/test commands pass immediately with `resolver` `auto:rule`; remaining gray-zone calls are reviewed by a lightweight model classifier (`resolver` `auto:classifier`) that returns allow, ask, or deny (failing safe to ask on timeout, error, or after repeated denials in the same run).
 - `allow` allows the attended call without asking.
 - Unattended `deny` stores the request as `denied` and does not run the call. `reason` is `unattended policy denies operations requiring approval`.
 - Unattended `wait` leaves the request `pending` until a client decides it.
+- Unattended `auto` runs the same three-layer `auto` evaluation, but any escalation to ask is denied (`status` `denied`, `resolver` `policy:unattended`) instead of waiting for a person.
 - Unattended `allow` runs the unattended call without a request.
 
 A request with `once_only` true is never covered by a mode, a grant or unattended `allow`. An unattended one is denied under every unattended policy, and `reason` is `unattended runs refuse operations only a person may approve; it would have hit:` followed by a newline and `resource`. This is `exec_command` when it would signal a process Core did not start. Clipboard and recording ask unless a grant covers them; `mode` and unattended `allow` do not. An ordinary app asks unless the owner's app mode already allows it. An app reserved to the Core host never creates a request. A blocked app, or an app outside an allow list, fails without a request. An external agent, a plugin tool, and an MCP tool other than the managed browser follow `ask`, `edit` and `allow` like any other call.
 
-`session_modes` overrides `mode` per conversation. A missing entry inherits `config.mode`. A request with `policy_session` uses the mode of that parent conversation instead of its own. A child conversation's own entry cannot be set.
+`session_modes` overrides `mode` per conversation, `project_modes` overrides `mode` per Project, and `bot_modes` overrides `mode` per Bot. Resolution order for an attended call is: conversation (`session_modes`) → Project (`project_modes`) or Bot (`bot_modes`) → global (`config.mode`). A missing entry inherits the next layer. A request with `policy_session` uses the mode of that parent conversation instead of its own. A child conversation's own entry cannot be set. Interactive mode overrides never escalate an unattended run.
 
 A grant with `scope` `global` omits `session_id` and applies in every conversation. A grant with `scope` `session` includes `session_id` and applies to that conversation and to a request whose `policy_session` is that same id. `tool_wide` true matches the same `tool` and the same `tool_identity` (both empty still matches) and does not depend on `resource`. Otherwise the grant matches the same `tool` and the same `key` only. Grants are also created outside a card, for example a global tool grant made on the Core host; they appear in this list and are revoked here. `key` is an opaque match string, not a credential. Request objects do not include it.
 
@@ -75,7 +77,7 @@ Response: `200`
     }
   ],
   "state": {
-    "config": {"mode": "ask", "unattended": "deny"},
+    "config": {"mode": "ask", "unattended": "deny", "allow_quick_bypass": true},
     "grants": [
       {
         "tool_wide": true,
@@ -91,19 +93,21 @@ Response: `200`
     ],
     "session_modes": {
       "2026-10-14T12-00-00_01234567-89ab-cdef-0123-456789abcdef": "edit"
-    }
+    },
+    "project_modes": {},
+    "bot_modes": {}
   },
   "total": 1
 }
 ```
 
-- `state.config` is the policy above. `state.grants` is every grant, in stored order, or `[]`. `state.session_modes` maps a conversation id to `ask`, `edit` or `allow`, or `{}`.
+- `state.config` is the policy above. `state.grants` is every grant, in stored order, or `[]`. `state.session_modes`, `state.project_modes`, and `state.bot_modes` map a conversation, Project, or Bot id to `ask`, `edit`, `auto` or `allow`, or `{}`. Non-first users receive empty maps for `project_modes` and `bot_modes`.
 - `requests` is the history page, newest `created_at` first, every `status`, after the `session_id` filter. `total` is the filtered count before paging. `next_offset` is the index just after this page; it equals `total` when this page reaches the end.
 - `pending` is the number of requests with `status` `pending`, across every conversation. `pending_requests` is those requests, newest first, not paged and not filtered. A waiting request is also in `requests` when the filter and the page include it.
 - Request fields that are present when set: `tool_identity` (string), `tool_wide` (true), `policy_session` (parent conversation id), `tool_label` (text to show), `once_only` (true), `peer_id` (triggering peer Core instance id), `peer_name` (peer display name), `peer_grantable` (true only when forced by peer provenance and not a hard once-only guard such as the process guard), `scope`, `reason`, `resolver`, `finished_at`. They are omitted when empty. `unattended` false is still present.
 - `tool` is the tool name. For an external agent it is `codex`, `grok`, `pi` or `claude`. `tool_identity` is then `agent:<agent>`, or `agent:<agent>:<operation>` when the grant covers one operation type; `tool_label` is the agent name, or that name, ` · `, and a short operation phrase. A plugin tool uses a `plugin:` identity. `tool_label` is otherwise a short label such as `exec_command · process guard` or `Computer use / ` plus the app name.
 - `resource` is the text to show for the target. For `write` and `edit` it is the absolute file path. Otherwise it is a description of the call, often the arguments as JSON text. `input` is the tool arguments as a JSON value. `cwd` is the working directory. `run_id` identifies the run that asked. `tool_call_id` identifies the call inside that run.
-- `resolver` is set when this route did not make the decision. It is `hook:` plus a handler id when a hook allowed that one call, `peer_grant:` plus a peer instance id when an active temporary peer allowance approved it, or `panel:` plus a plugin id when a plugin panel did; those records are `approved` with `scope` `once`. It is `policy:unattended` on a `denied` record that the unattended policy refused (including a once-only request in an unattended run).
+- `resolver` is set when this route did not make the decision. It is `hook:` plus a handler id when a hook allowed that one call, `peer_grant:` plus a peer instance id when an active temporary peer allowance approved it, `panel:` plus a plugin id when a plugin panel did, `auto:rule` when `auto` mode's deterministic safe rules approved it, or `auto:classifier` when `auto` mode's reviewer model approved it; those approved records have `scope` `once`. It is `auto:classifier` on a `denied` record blocked by the reviewer model, or `policy:unattended` on a `denied` record that the unattended policy refused (including a once-only request or an `auto` escalation in an unattended run).
 - On a grant, `tool_identity`, `tool_wide` and `tool_label` are omitted when empty, and `session_id` is omitted when the scope is `global`. `cwd` and `key` may be empty strings. `created_at` is when the grant was stored.
 
 Errors:
@@ -121,12 +125,14 @@ Effect: Replaces the global attended mode and the unattended policy. Grants and 
 Request:
 
 ```json
-{"mode": "ask", "unattended": "deny"}
+{"mode": "ask", "unattended": "deny", "allow_quick_bypass": true, "auto_reviewer_model": ""}
 ```
 
-- `mode` (string, required) is `ask`, `edit` or `allow`.
-- `unattended` (string, required) is `deny`, `wait` or `allow`.
-- Both fields are replaced together. Omitting either one, or any other value, is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.
+- `mode` (string, required) is `ask`, `edit`, `auto` or `allow`.
+- `unattended` (string, required) is `deny`, `wait`, `auto` or `allow`.
+- `allow_quick_bypass` (boolean, optional): when omitted, the stored value is preserved (default `true`). Changing `allow_quick_bypass` alone saves without expiring waiting requests.
+- `auto_reviewer_model` (string, optional): `provider_id/model` for `auto` mode's gray-zone classifier, or `""` to use the conversation's own model at its lowest effort. When omitted, the stored value is preserved. Changing `auto_reviewer_model` alone saves without expiring waiting requests.
+- `mode` and `unattended` are replaced together. Omitting either one, or any other value, is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.
 
 Response: `200`
 
@@ -158,7 +164,7 @@ Request:
 {"mode": "allow"}
 ```
 
-- `mode` (string) is `ask`, `edit` or `allow`. An empty string, or a body whose `mode` is absent, removes the override so the conversation inherits `config.mode`.
+- `mode` (string) is `ask`, `edit`, `auto` or `allow`. An empty string, or a body whose `mode` is absent, removes the override so the conversation inherits `config.mode`.
 - Any other value is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.
 
 Response: `200`
@@ -177,6 +183,72 @@ Errors:
 - `503` approvals are not running
 
 The conversation is checked before the body, so a bad body on a missing conversation is `404`, and on a child conversation is `409`. Those, and `409` `invalid approval mode`, do not publish the event. A saved mode publishes once, and each request it expires publishes once more.
+
+Events: `approvals.changed`
+
+### PUT /v1/projects/{project}/approval-mode
+
+Auth: first user
+Effect: Sets or clears a Project's attended approval mode override. Conversations bound to this Project inherit this mode unless they have their own `session_modes` entry. When the stored override actually changes, waiting requests belonging to this Project expire and are not run under the new mode (`reason` is `project approval mode changed; retry the operation`). Sending the already-stored mode changes nothing and expires nothing.
+
+Path: `project` Project id.
+
+Request:
+
+```json
+{"mode": "edit"}
+```
+
+- `mode` (string) is `ask`, `edit`, `auto` or `allow`. An empty string, or an absent `mode`, removes the override so the Project inherits `config.mode`.
+- Any other value is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.
+
+Response: `200`
+
+```json
+{"ok": true}
+```
+
+Errors:
+
+- `403` only the first user of this Core can use this
+- `404` project not found
+- `400` invalid mode
+- `409` invalid approval mode
+- `409` the approval store has faulted
+- `503` approvals are not running
+
+Events: `approvals.changed`
+
+### PUT /v1/bots/{id}/approval-mode
+
+Auth: first user
+Effect: Sets or clears a Bot's attended approval mode override. Interactive chats belonging to this Bot inherit this mode unless they have their own `session_modes` entry. The Bot's directory access policy and disabled tool classes still apply regardless of approval mode. When the stored override actually changes, waiting requests belonging to this Bot expire and are not run under the new mode (`reason` is `bot approval mode changed; retry the operation`). Sending the already-stored mode changes nothing and expires nothing.
+
+Path: `id` Bot id.
+
+Request:
+
+```json
+{"mode": "edit"}
+```
+
+- `mode` (string) is `ask`, `edit`, `auto` or `allow`. An empty string, or an absent `mode`, removes the override so the Bot inherits `config.mode`.
+- Any other value is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.
+
+Response: `200`
+
+```json
+{"ok": true}
+```
+
+Errors:
+
+- `403` only the first user of this Core can use this
+- `404` bot not found
+- `400` invalid mode
+- `409` invalid approval mode
+- `409` the approval store has faulted
+- `503` approvals are not running
 
 Events: `approvals.changed`
 

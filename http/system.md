@@ -149,6 +149,74 @@ Errors: none.
 
 Events: none.
 
+### GET /v1/network
+
+Auth: admin
+Effect: Reports this Core's HTTP listener settings (`listen_host`, `listen_port`) alongside its running listener values and available IPv4 network interfaces, the live `trusted_proxies` list, and the `integrations_url` OAuth broker setting. Sends `Cache-Control: no-store`.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "listen_host": "0.0.0.0",
+  "listen_port": 15100,
+  "effective_listen_host": "127.0.0.1",
+  "effective_listen_port": 15100,
+  "default_listen_port": 15100,
+  "restart_required": true,
+  "network_addresses": [{ "name": "en0", "host": "192.0.2.20" }],
+  "trusted_proxies": ["127.0.0.1", "10.0.0.0/8"],
+  "integrations_url": "",
+  "effective_integrations_url": "https://integrations.gyres.app",
+  "default_integrations_url": "https://integrations.gyres.app",
+  "integrations_url_env_override": false
+}
+```
+
+- `listen_host` and `listen_port` are the saved values in `config.json` (resolved to the channel default when unset); `effective_listen_host` and `effective_listen_port` are where this running Core process is currently listening. `restart_required` is `true` whenever saved and effective listener values differ.
+- `network_addresses` lists up, non-loopback IPv4 interfaces on this host (`[]` when none).
+- `trusted_proxies` lists the reverse-proxy IPs and CIDRs whose forwarding headers this Core trusts (`[]` when none).
+- `integrations_url` is the saved custom OAuth broker origin (`""` when using `default_integrations_url`). `effective_integrations_url` is the live URL used by MCP managers; `integrations_url_env_override` is `true` when `GYRES_INTEGRATIONS_URL` overrides `config.json`.
+
+Errors:
+
+- `403` administrator key required
+
+Events: none.
+
+### PUT /v1/network
+
+Auth: admin
+Effect: Updates one or more host network settings in `config.json`: `listen_host`, `listen_port`, `trusted_proxies`, and/or `integrations_url`. `listen_host` and `listen_port` take effect when Core restarts (`restart_required` reports whether a restart is pending). `trusted_proxies` and `integrations_url` take effect immediately on the running Core without restarting (including active owner and per-user MCP managers). Sends `Cache-Control: no-store`.
+
+Request:
+
+```json
+{
+  "listen_host": "0.0.0.0",
+  "listen_port": 15100,
+  "trusted_proxies": ["127.0.0.1", "10.0.0.0/8"],
+  "integrations_url": "https://integrations.example.com"
+}
+```
+
+- All fields are optional, but at least one must be present; unknown fields are rejected.
+- `listen_host` (string): `""` or `localhost` normalizes to `127.0.0.1`; accepts `127.0.0.1`, `0.0.0.0`, or an active IPv4 address on this host.
+- `listen_port` (integer): `1` to `65535`; must not match the enabled HTTPS port.
+- `trusted_proxies` (string array): `0` to `64` IP addresses or CIDRs (`[]` clears all); canonicalized and deduplicated preserving order.
+- `integrations_url` (string): `""` resets to the default broker; otherwise an `http` or `https` origin with no credentials, path, query, fragment, or bind-all host.
+
+Response: `200`, the same body as `GET /v1/network`.
+
+Errors:
+
+- `400` invalid request, no updatable field provided, invalid `listen_host`, invalid or conflicting `listen_port`, invalid `trusted_proxies`, or invalid `integrations_url`
+- `403` administrator key required
+
+Events: none.
+
 ### GET /v1/resources
 
 Auth: any key
@@ -1188,5 +1256,52 @@ Errors:
 
 - `403` administrator key required
 - `500` the archive could not be built
+
+Events: none.
+
+### GET /v1/onboarding/probe
+
+Auth: first user
+Effect: Performs a read-only, bounded-timeout probe of this Core host's first-run readiness: whether any model, provider, Project, or primary Bot is already configured, which supported local CLI agents are installed or signed in, and whether a local Ollama daemon is reachable. Never writes settings or starts an agent session. Sends `Cache-Control: no-store`.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "has_models": false,
+  "has_providers": false,
+  "has_projects": false,
+  "bot_configured": false,
+  "agents": [
+    {
+      "id": "claude",
+      "label": "Claude",
+      "installed": true,
+      "enabled": false,
+      "signed_in": true,
+      "auth_summary": "Max",
+      "version": "2.1.0"
+    }
+  ],
+  "ollama": {
+    "reachable": true,
+    "base_url": "http://127.0.0.1:11434/v1",
+    "models": ["qwen3:32b"]
+  }
+}
+```
+
+- `has_models` is `true` when at least one active provider model, plugin model, or usable enabled external agent is already available.
+- `has_providers` is `true` when at least one API provider has been configured or enabled.
+- `has_projects` is `true` when at least one Project exists on this Core.
+- `bot_configured` is `true` when the primary Bot has been named and configured.
+- `agents` lists the supported external CLI agents (`claude`, `codex`, `cursor`, `grok`, `pi`, `dsh`). `signed_in` is `true`, `false`, or `null` when no full check has run yet. `auth_summary` and `version` are omitted when empty.
+- `ollama` probes the local Ollama tags endpoint with a short timeout. `reachable` is `false` and `models` is `[]` when Ollama is not running or does not answer in time.
+
+Errors:
+
+- `403` caller is not the first user of this Core
 
 Events: none.

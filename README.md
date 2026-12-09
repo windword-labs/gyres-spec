@@ -57,6 +57,7 @@ latest Gyres release only; breaking changes are listed in
   - [Models and model settings](http/models.md)
   - [Device pairing](http/pairing.md)
   - [Projects and skills](http/projects.md)
+  - [Push notifications](http/push.md)
   - [Runs: sending, streaming, stopping](http/runs.md)
   - [Scheduled tasks](http/schedules.md)
   - [Event triggers](http/triggers.md)

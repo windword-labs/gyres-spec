@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v0.141.9. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v0.141.10. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -64,6 +64,7 @@ latest Gyres release only; breaking changes are listed in
   - [Models and model settings](http/models.md)
   - [Device pairing](http/pairing.md)
   - [Projects and skills](http/projects.md)
+  - [Push notifications](http/push.md)
   - [Runs: sending, streaming, stopping](http/runs.md)
   - [Scheduled tasks](http/schedules.md)
   - [Event triggers](http/triggers.md)
@@ -2142,18 +2143,20 @@ A failed request uses the JSON error body: `error` is the message named below.
 
 Request `id` and grant `id` are 32 lowercase hex characters. Timestamps are UTC.
 
-`config.mode` is the attended policy: `ask`, `edit` or `allow`. The initial value is `ask`. `config.unattended` is the policy for a call with `unattended` true (a scheduled run), used instead of `mode`: `deny`, `wait` or `allow`. The initial value is `deny`.
+`config.mode` is the attended policy: `ask`, `edit`, `auto` or `allow`. The initial value is `ask`. `config.unattended` is the policy for a call with `unattended` true (a scheduled run), used instead of `mode`: `deny`, `wait`, `auto` or `allow`. The initial value is `deny`. `config.allow_quick_bypass` (boolean, default `true`) controls whether frontends allow switching directly to `allow` (Bypass) from the conversation composer quick picker. `config.auto_reviewer_model` (string, optional, `provider_id/model`) selects the Core provider model used to review gray-zone calls in `auto` mode; when empty or omitted, Core uses the conversation's own model at its lowest effort.
 
 - `ask` asks, unless a grant covers the call.
 - `edit` does the same, and also allows `write` and `edit` when the target file is inside the conversation's working directory or a workspace root. It does not by itself allow other tools.
+- `auto` evaluates each call through three layers: hard redlines (such as `computer_use`, un-presetted write MCP tools, writes outside workspace roots, privilege escalation, remote script pipes, destructive `rm`, force `git push`, `git reset --hard`, `git clean -f`, and sensitive credential paths) always escalate to a pending card; safe deterministic workspace edits and read-only or local dev/test commands pass immediately with `resolver` `auto:rule`; remaining gray-zone calls are reviewed by a lightweight model classifier (`resolver` `auto:classifier`) that returns allow, ask, or deny (failing safe to ask on timeout, error, or after repeated denials in the same run).
 - `allow` allows the attended call without asking.
 - Unattended `deny` stores the request as `denied` and does not run the call. `reason` is `unattended policy denies operations requiring approval`.
 - Unattended `wait` leaves the request `pending` until a client decides it.
+- Unattended `auto` runs the same three-layer `auto` evaluation, but any escalation to ask is denied (`status` `denied`, `resolver` `policy:unattended`) instead of waiting for a person.
 - Unattended `allow` runs the unattended call without a request.
 
 A request with `once_only` true is never covered by a mode, a grant or unattended `allow`. An unattended one is denied under every unattended policy, and `reason` is `unattended runs refuse operations only a person may approve; it would have hit:` followed by a newline and `resource`. This is `exec_command` when it would signal a process Core did not start. Clipboard and recording ask unless a grant covers them; `mode` and unattended `allow` do not. An ordinary app asks unless the owner's app mode already allows it. An app reserved to the Core host never creates a request. A blocked app, or an app outside an allow list, fails without a request. An external agent, a plugin tool, and an MCP tool other than the managed browser follow `ask`, `edit` and `allow` like any other call.
 
-`session_modes` overrides `mode` per conversation. A missing entry inherits `config.mode`. A request with `policy_session` uses the mode of that parent conversation instead of its own. A child conversation's own entry cannot be set.
+`session_modes` overrides `mode` per conversation, `project_modes` overrides `mode` per Project, and `bot_modes` overrides `mode` per Bot. Resolution order for an attended call is: conversation (`session_modes`) → Project (`project_modes`) or Bot (`bot_modes`) → global (`config.mode`). A missing entry inherits the next layer. A request with `policy_session` uses the mode of that parent conversation instead of its own. A child conversation's own entry cannot be set. Interactive mode overrides never escalate an unattended run.
 
 A grant with `scope` `global` omits `session_id` and applies in every conversation. A grant with `scope` `session` includes `session_id` and applies to that conversation and to a request whose `policy_session` is that same id. `tool_wide` true matches the same `tool` and the same `tool_identity` (both empty still matches) and does not depend on `resource`. Otherwise the grant matches the same `tool` and the same `key` only. Grants are also created outside a card, for example a global tool grant made on the Core host; they appear in this list and are revoked here. `key` is an opaque match string, not a credential. Request objects do not include it.
 
@@ -2211,7 +2214,7 @@ Response: `200`
     }
   ],
   "state": {
-    "config": {"mode": "ask", "unattended": "deny"},
+    "config": {"mode": "ask", "unattended": "deny", "allow_quick_bypass": true},
     "grants": [
       {
         "tool_wide": true,
@@ -2227,19 +2230,21 @@ Response: `200`
     ],
     "session_modes": {
       "2026-10-14T12-00-00_01234567-89ab-cdef-0123-456789abcdef": "edit"
-    }
+    },
+    "project_modes": {},
+    "bot_modes": {}
   },
   "total": 1
 }
 ```
 
-- `state.config` is the policy above. `state.grants` is every grant, in stored order, or `[]`. `state.session_modes` maps a conversation id to `ask`, `edit` or `allow`, or `{}`.
+- `state.config` is the policy above. `state.grants` is every grant, in stored order, or `[]`. `state.session_modes`, `state.project_modes`, and `state.bot_modes` map a conversation, Project, or Bot id to `ask`, `edit`, `auto` or `allow`, or `{}`. Non-first users receive empty maps for `project_modes` and `bot_modes`.
 - `requests` is the history page, newest `created_at` first, every `status`, after the `session_id` filter. `total` is the filtered count before paging. `next_offset` is the index just after this page; it equals `total` when this page reaches the end.
 - `pending` is the number of requests with `status` `pending`, across every conversation. `pending_requests` is those requests, newest first, not paged and not filtered. A waiting request is also in `requests` when the filter and the page include it.
 - Request fields that are present when set: `tool_identity` (string), `tool_wide` (true), `policy_session` (parent conversation id), `tool_label` (text to show), `once_only` (true), `peer_id` (triggering peer Core instance id), `peer_name` (peer display name), `peer_grantable` (true only when forced by peer provenance and not a hard once-only guard such as the process guard), `scope`, `reason`, `resolver`, `finished_at`. They are omitted when empty. `unattended` false is still present.
 - `tool` is the tool name. For an external agent it is `codex`, `grok`, `pi` or `claude`. `tool_identity` is then `agent:<agent>`, or `agent:<agent>:<operation>` when the grant covers one operation type; `tool_label` is the agent name, or that name, ` · `, and a short operation phrase. A plugin tool uses a `plugin:` identity. `tool_label` is otherwise a short label such as `exec_command · process guard` or `Computer use / ` plus the app name.
 - `resource` is the text to show for the target. For `write` and `edit` it is the absolute file path. Otherwise it is a description of the call, often the arguments as JSON text. `input` is the tool arguments as a JSON value. `cwd` is the working directory. `run_id` identifies the run that asked. `tool_call_id` identifies the call inside that run.
-- `resolver` is set when this route did not make the decision. It is `hook:` plus a handler id when a hook allowed that one call, `peer_grant:` plus a peer instance id when an active temporary peer allowance approved it, or `panel:` plus a plugin id when a plugin panel did; those records are `approved` with `scope` `once`. It is `policy:unattended` on a `denied` record that the unattended policy refused (including a once-only request in an unattended run).
+- `resolver` is set when this route did not make the decision. It is `hook:` plus a handler id when a hook allowed that one call, `peer_grant:` plus a peer instance id when an active temporary peer allowance approved it, `panel:` plus a plugin id when a plugin panel did, `auto:rule` when `auto` mode's deterministic safe rules approved it, or `auto:classifier` when `auto` mode's reviewer model approved it; those approved records have `scope` `once`. It is `auto:classifier` on a `denied` record blocked by the reviewer model, or `policy:unattended` on a `denied` record that the unattended policy refused (including a once-only request or an `auto` escalation in an unattended run).
 - On a grant, `tool_identity`, `tool_wide` and `tool_label` are omitted when empty, and `session_id` is omitted when the scope is `global`. `cwd` and `key` may be empty strings. `created_at` is when the grant was stored.
 
 Errors:
@@ -2257,12 +2262,14 @@ Effect: Replaces the global attended mode and the unattended policy. Grants and 
 Request:
 
 ```json
-{"mode": "ask", "unattended": "deny"}
+{"mode": "ask", "unattended": "deny", "allow_quick_bypass": true, "auto_reviewer_model": ""}
 ```
 
-- `mode` (string, required) is `ask`, `edit` or `allow`.
-- `unattended` (string, required) is `deny`, `wait` or `allow`.
-- Both fields are replaced together. Omitting either one, or any other value, is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.
+- `mode` (string, required) is `ask`, `edit`, `auto` or `allow`.
+- `unattended` (string, required) is `deny`, `wait`, `auto` or `allow`.
+- `allow_quick_bypass` (boolean, optional): when omitted, the stored value is preserved (default `true`). Changing `allow_quick_bypass` alone saves without expiring waiting requests.
+- `auto_reviewer_model` (string, optional): `provider_id/model` for `auto` mode's gray-zone classifier, or `""` to use the conversation's own model at its lowest effort. When omitted, the stored value is preserved. Changing `auto_reviewer_model` alone saves without expiring waiting requests.
+- `mode` and `unattended` are replaced together. Omitting either one, or any other value, is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.
 
 Response: `200`
 
@@ -2294,7 +2301,7 @@ Request:
 {"mode": "allow"}
 ```
 
-- `mode` (string) is `ask`, `edit` or `allow`. An empty string, or a body whose `mode` is absent, removes the override so the conversation inherits `config.mode`.
+- `mode` (string) is `ask`, `edit`, `auto` or `allow`. An empty string, or a body whose `mode` is absent, removes the override so the conversation inherits `config.mode`.
 - Any other value is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.
 
 Response: `200`
@@ -2313,6 +2320,72 @@ Errors:
 - `503` approvals are not running
 
 The conversation is checked before the body, so a bad body on a missing conversation is `404`, and on a child conversation is `409`. Those, and `409` `invalid approval mode`, do not publish the event. A saved mode publishes once, and each request it expires publishes once more.
+
+Events: `approvals.changed`
+
+### PUT /v1/projects/{project}/approval-mode
+
+Auth: first user
+Effect: Sets or clears a Project's attended approval mode override. Conversations bound to this Project inherit this mode unless they have their own `session_modes` entry. When the stored override actually changes, waiting requests belonging to this Project expire and are not run under the new mode (`reason` is `project approval mode changed; retry the operation`). Sending the already-stored mode changes nothing and expires nothing.
+
+Path: `project` Project id.
+
+Request:
+
+```json
+{"mode": "edit"}
+```
+
+- `mode` (string) is `ask`, `edit`, `auto` or `allow`. An empty string, or an absent `mode`, removes the override so the Project inherits `config.mode`.
+- Any other value is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.
+
+Response: `200`
+
+```json
+{"ok": true}
+```
+
+Errors:
+
+- `403` only the first user of this Core can use this
+- `404` project not found
+- `400` invalid mode
+- `409` invalid approval mode
+- `409` the approval store has faulted
+- `503` approvals are not running
+
+Events: `approvals.changed`
+
+### PUT /v1/bots/{id}/approval-mode
+
+Auth: first user
+Effect: Sets or clears a Bot's attended approval mode override. Interactive chats belonging to this Bot inherit this mode unless they have their own `session_modes` entry. The Bot's directory access policy and disabled tool classes still apply regardless of approval mode. When the stored override actually changes, waiting requests belonging to this Bot expire and are not run under the new mode (`reason` is `bot approval mode changed; retry the operation`). Sending the already-stored mode changes nothing and expires nothing.
+
+Path: `id` Bot id.
+
+Request:
+
+```json
+{"mode": "edit"}
+```
+
+- `mode` (string) is `ask`, `edit`, `auto` or `allow`. An empty string, or an absent `mode`, removes the override so the Bot inherits `config.mode`.
+- Any other value is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.
+
+Response: `200`
+
+```json
+{"ok": true}
+```
+
+Errors:
+
+- `403` only the first user of this Core can use this
+- `404` bot not found
+- `400` invalid mode
+- `409` invalid approval mode
+- `409` the approval store has faulted
+- `503` approvals are not running
 
 Events: `approvals.changed`
 
@@ -3582,35 +3655,37 @@ Events: none.
 ### PUT /v1/bot/channels/{kind}
 
 Auth: admin
-Effect: Sets up the primary's instance of a kind that is not configured yet (creating the instance, bound to the primary), switches a configured one on or off, or replaces its display override. A setup and a display change cannot be in the same body. The display override applies whether or not the kind is configured, and it survives deleting the credentials.
+Effect: Sets up the primary's instance of a kind that is not configured yet (creating the instance, bound to the primary), replaces credentials on a configured instance when `replace: true` is passed, switches a configured one on or off, or replaces its display override. A setup or credential replacement and a display change cannot be in the same body. The display override applies whether or not the kind is configured, and it survives deleting the credentials.
 
 Path: `kind` is `feishu` or `discord`.
 
 Request:
 
-Feishu setup, only while Feishu is not configured. Unknown fields are rejected. The body is at most 131072 bytes.
+Feishu setup (or credential replacement with `replace: true` on a configured instance). Unknown fields are rejected. The body is at most 131072 bytes.
 
 ```json
 {
   "brand": "feishu",
   "app_id": "cli_example",
   "app_secret": "...",
-  "enabled": true
+  "enabled": true,
+  "replace": false
 }
 ```
 
 - `brand` (string, optional). `feishu` or `lark`. Omitted is stored as `feishu`. Lark makes Core's own messages in this channel English; Feishu uses Chinese.
 - `app_id` and `app_secret` (strings, required). Trimmed. The secret is stored and never returned.
-- `enabled` (bool, optional). Omitted or true connects immediately. False stores the credentials disconnected.
+- `enabled` (bool, optional). Omitted or true connects immediately on initial setup; on `replace: true`, omitting `enabled` preserves the current enabled state. False stores the credentials disconnected.
+- `replace` (bool, optional). Must be `true` to update credentials on an already-configured instance (omitted/false returns `409`). When replacing credentials for the same `brand` and `app_id`, the bound owner is preserved; switching to a different app issues a new `claim_code`. Passing `replace: true` on an unconfigured instance returns `404`.
 
-Discord setup, only while Discord is not configured. Unknown fields are rejected.
+Discord setup (or credential replacement with `replace: true` on a configured instance). Unknown fields are rejected.
 
 ```json
-{ "token": "...", "enabled": true }
+{ "token": "...", "enabled": true, "replace": false }
 ```
 
 - `token` (string, required). Surrounding whitespace is removed, and a leading `Bot ` prefix is removed regardless of letter case. The token is stored and never returned. Discord is asked who the bot is; the response then carries `bot_name`, `application_id`, and `invite_url`.
-- `enabled` (bool, optional). Same meaning as for Feishu.
+- `enabled` and `replace` (bool, optional). Same meaning as for Feishu; rotating the token for the same `application_id` preserves the bound owner, while switching to a different bot issues a new `claim_code`.
 
 Switch, only when that kind is configured. The body is exactly this one field:
 
@@ -7037,6 +7112,7 @@ Response: `200`
       "name": "Mini Bot",
       "host": "mini",
       "address": "http://192.0.2.20:15100",
+      "addresses": ["http://192.0.2.20:15100", "http://198.51.100.7:15100"],
       "online": true,
       "last_seen": "2026-10-14T08:00:00Z",
       "paired_at": "2026-10-14T07:00:00Z"
@@ -7058,7 +7134,7 @@ Response: `200`
 - `enabled`: Bot peering is on. Off unless an administrator turned it on.
 - `advertise`: the Bonjour advertisement switch. `visible`: the advertisement is running (switch on and Core listens beyond loopback).
 - `name` and `host`: what this Core tells a peer when pairing (the Bot's name, else `Gyres`; the host name).
-- `peers[]`: paired Cores. `address` is the last address it answered at. `online` is true when it answered or called within the last 3 minutes. `last_seen` is omitted until then. `trusted` is true when an administrator enabled persistent trust for this peer (omitted when false). `grant`, present only while an in-memory temporary peer allowance is active, carries `scope` (`15m`, `30m`, `2h` or `turn`), `granted_at`, and either `expires_at` (for timed scopes) or `session_id` (for `turn`). Keys are never returned.
+- `peers[]`: paired Cores. `address` is the primary saved address (last address it answered at, `addresses[0]`); `addresses` is the full ordered list of saved addresses (up to 8, tried in order). `online` is true when it answered or called within the last 3 minutes. `last_seen` is omitted until then. `trusted` is true when an administrator enabled persistent trust for this peer (omitted when false). `grant`, present only while an in-memory temporary peer allowance is active, carries `scope` (`15m`, `30m`, `2h` or `turn`), `granted_at`, and either `expires_at` (for timed scopes) or `session_id` (for `turn`). Keys are never returned.
 - `discovered[]`: Cores seen on the local network in the last few minutes, one entry per instance, this Core excluded; empty while pairing is off. `urls` are its advertised plain-HTTP IPv4 addresses, best first (on a subnet this Core is on, then private, then others); `url` is the first. `paired` tells whether that instance is already a peer. A discovered entry is only a hint: anything on the network can claim an instance id.
 
 Errors:
@@ -7211,24 +7287,31 @@ Events: `peers.changed`.
 
 ### PUT /v1/peers/{peer}
 
-Auth: admin
-Effect: Updates owner-controlled settings on a paired peer. Setting `trusted` to `true` lets future turns from this peer follow this Core's regular tool approval policy instead of prompting on every non-read-only action. Hard once-only guards (such as the process guard) remain strictly enforced. Peer keys and hook tokens cannot call this route.
+Auth: admin (or loopback host credential)
+Effect: Updates owner-controlled settings on a paired peer: persistent trust (`trusted`), display name (`name`), and/or saved addresses (`addresses`). Preserves the peer's keys, `instance_id`, `host`, `paired_at`, and active temporary grants. Setting `trusted` to `true` lets future turns from this peer follow this Core's regular tool approval policy instead of prompting on every non-read-only action. Hard once-only guards (such as the process guard) remain strictly enforced. Updating `addresses` immediately triggers a peer probe and outbox flush so Core reconnects on the updated address list without re-pairing. Peer keys and hook tokens cannot call this route.
 
 Path: `peer` the peer's `instance_id`.
 
 Request:
 
 ```json
-{ "trusted": true }
+{
+  "trusted": true,
+  "name": "Mini Bot",
+  "addresses": ["http://192.0.2.20:15100", "http://198.51.100.7:15100"]
+}
 ```
 
-- `trusted` (boolean, required): whether this paired peer is persistently trusted. No other fields.
+- All fields are optional, but at least one of `trusted`, `name`, or `addresses` must be present; unknown fields are rejected.
+- `trusted` (boolean): whether this paired peer is persistently trusted.
+- `name` (string): 1 to 60 characters after control characters are removed and whitespace is trimmed.
+- `addresses` (string array): 1 to 8 `http` or `https` origins (bare `host:port` defaults to `http://`), lowercased scheme and host, trailing slashes stripped, deduplicated preserving order; rejects empty entries, credentials, paths, queries, fragments, invalid ports, and bind-all hosts (`0.0.0.0`, `[::]`).
 
 Response: `200`, the updated entry of `peers[]` as in `GET /v1/peering`.
 
 Errors:
 
-- `400` invalid request or missing `trusted` boolean
+- `400` invalid request, no updatable field provided, invalid `name`, or invalid/empty/`>8` `addresses`
 - `403` administrator key required
 - `404` peer not found
 
@@ -7338,6 +7421,7 @@ Response: `200`
       "name": "Mini Bot",
       "host": "mini",
       "address": "http://192.0.2.20:15100",
+      "addresses": ["http://192.0.2.20:15100"],
       "online": true,
       "last_seen": "2026-10-14T08:00:00Z",
       "paired_at": "2026-10-14T07:00:00Z",
@@ -8936,6 +9020,116 @@ Errors:
 - `400` path is required
 - `404` Skill has no history
 - `500` the history could not be written
+
+Events: none.
+
+
+<!-- file: http/push.md -->
+
+# Push notifications
+
+Paired mobile devices can register an Apple Push Notification service (APNs) device token with Core so remote notifications arrive when the app is in the background or closed. Core forwards notifications through the Gyres relay whenever Core has a relay credential (even if the relay tunnel switch itself is off).
+
+Push payloads follow a strict zero-content privacy contract: Core never sends conversation titles, chat text, prompts, file paths, or tool inputs to Apple. Payloads contain only localization keys (`title-loc-key` and `loc-key`), sound, badge count, interruption level, `thread-id`, and routing metadata (`core_id`, `session_id`, `kind`, `ref_id`).
+
+JSON responses are `application/json`. Every response from these routes sends `Cache-Control: no-store`.
+
+### PUT /v1/push/devices/{id}
+
+Auth: any key
+Effect: Registers or updates a push device for the calling user, bound to the calling access key. Each user can keep at most 16 registered devices; adding another evicts the least recently updated device for that user. Devices whose access key is revoked, or that APNs reports as unregistered, are pruned automatically.
+
+Path: `id` stable per-install device identifier (`1`–`128` characters from `[A-Za-z0-9._:-]`).
+
+Request:
+
+```json
+{
+  "platform": "ios",
+  "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "sandbox": false,
+  "categories": {
+    "approval": true,
+    "question": true,
+    "run_completed": true,
+    "run_failed": true
+  }
+}
+```
+
+- `platform` (string, optional, default `"ios"`): currently only `"ios"` is supported.
+- `token` (string, required): 64–200 hexadecimal characters representing the APNs device token.
+- `sandbox` (boolean, optional, default `false`): `true` for APNs sandbox builds, `false` for production.
+- `categories` (object, optional): per-category opt-in flags (`approval`, `question`, `run_completed`, `run_failed`). Omitted object or omitted flags default to `true`.
+
+Response: `200`
+
+```json
+{
+  "device_id": "device-uuid",
+  "platform": "ios",
+  "sandbox": false,
+  "categories": {
+    "approval": true,
+    "question": true,
+    "run_completed": true,
+    "run_failed": true
+  },
+  "updated_at": "2026-12-09T12:00:00Z"
+}
+```
+
+Errors:
+
+- `400` invalid `device_id`, unsupported `platform`, invalid `token`, or invalid JSON body.
+- `403` without a real access key (hook tokens and peer keys are refused), or `device_id` already belongs to another user.
+
+Events: none.
+
+### DELETE /v1/push/devices/{id}
+
+Auth: any key
+Effect: Unregisters one of the calling user's push devices.
+
+Path: `id` device identifier previously registered with `PUT /v1/push/devices/{id}`.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{ "ok": true }
+```
+
+Errors:
+
+- `403` without a user access key (hook tokens and peer keys are refused).
+- `404` device not found (or belongs to another user).
+
+Events: none.
+
+### GET /v1/push/status
+
+Auth: any key
+Effect: Reports whether Core is ready to send remote push notifications through the relay and how many active push devices the calling user has registered.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "relay_push_ready": true,
+  "registered": true,
+  "device_count": 1
+}
+```
+
+- `relay_push_ready` (boolean): `true` when Core has a valid Gyres account session or is configured for a self-hosted relay (independent of whether the relay WebSocket tunnel switch is enabled).
+- `registered` (boolean): `true` when `device_count > 0`.
+- `device_count` (integer): number of active registered push devices belonging to the calling user.
+
+Errors: none.
 
 Events: none.
 
@@ -13330,6 +13524,74 @@ Errors: none.
 
 Events: none.
 
+### GET /v1/network
+
+Auth: admin
+Effect: Reports this Core's HTTP listener settings (`listen_host`, `listen_port`) alongside its running listener values and available IPv4 network interfaces, the live `trusted_proxies` list, and the `integrations_url` OAuth broker setting. Sends `Cache-Control: no-store`.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "listen_host": "0.0.0.0",
+  "listen_port": 15100,
+  "effective_listen_host": "127.0.0.1",
+  "effective_listen_port": 15100,
+  "default_listen_port": 15100,
+  "restart_required": true,
+  "network_addresses": [{ "name": "en0", "host": "192.0.2.20" }],
+  "trusted_proxies": ["127.0.0.1", "10.0.0.0/8"],
+  "integrations_url": "",
+  "effective_integrations_url": "https://integrations.gyres.app",
+  "default_integrations_url": "https://integrations.gyres.app",
+  "integrations_url_env_override": false
+}
+```
+
+- `listen_host` and `listen_port` are the saved values in `config.json` (resolved to the channel default when unset); `effective_listen_host` and `effective_listen_port` are where this running Core process is currently listening. `restart_required` is `true` whenever saved and effective listener values differ.
+- `network_addresses` lists up, non-loopback IPv4 interfaces on this host (`[]` when none).
+- `trusted_proxies` lists the reverse-proxy IPs and CIDRs whose forwarding headers this Core trusts (`[]` when none).
+- `integrations_url` is the saved custom OAuth broker origin (`""` when using `default_integrations_url`). `effective_integrations_url` is the live URL used by MCP managers; `integrations_url_env_override` is `true` when `GYRES_INTEGRATIONS_URL` overrides `config.json`.
+
+Errors:
+
+- `403` administrator key required
+
+Events: none.
+
+### PUT /v1/network
+
+Auth: admin
+Effect: Updates one or more host network settings in `config.json`: `listen_host`, `listen_port`, `trusted_proxies`, and/or `integrations_url`. `listen_host` and `listen_port` take effect when Core restarts (`restart_required` reports whether a restart is pending). `trusted_proxies` and `integrations_url` take effect immediately on the running Core without restarting (including active owner and per-user MCP managers). Sends `Cache-Control: no-store`.
+
+Request:
+
+```json
+{
+  "listen_host": "0.0.0.0",
+  "listen_port": 15100,
+  "trusted_proxies": ["127.0.0.1", "10.0.0.0/8"],
+  "integrations_url": "https://integrations.example.com"
+}
+```
+
+- All fields are optional, but at least one must be present; unknown fields are rejected.
+- `listen_host` (string): `""` or `localhost` normalizes to `127.0.0.1`; accepts `127.0.0.1`, `0.0.0.0`, or an active IPv4 address on this host.
+- `listen_port` (integer): `1` to `65535`; must not match the enabled HTTPS port.
+- `trusted_proxies` (string array): `0` to `64` IP addresses or CIDRs (`[]` clears all); canonicalized and deduplicated preserving order.
+- `integrations_url` (string): `""` resets to the default broker; otherwise an `http` or `https` origin with no credentials, path, query, fragment, or bind-all host.
+
+Response: `200`, the same body as `GET /v1/network`.
+
+Errors:
+
+- `400` invalid request, no updatable field provided, invalid `listen_host`, invalid or conflicting `listen_port`, invalid `trusted_proxies`, or invalid `integrations_url`
+- `403` administrator key required
+
+Events: none.
+
 ### GET /v1/resources
 
 Auth: any key
@@ -14369,6 +14631,53 @@ Errors:
 
 - `403` administrator key required
 - `500` the archive could not be built
+
+Events: none.
+
+### GET /v1/onboarding/probe
+
+Auth: first user
+Effect: Performs a read-only, bounded-timeout probe of this Core host's first-run readiness: whether any model, provider, Project, or primary Bot is already configured, which supported local CLI agents are installed or signed in, and whether a local Ollama daemon is reachable. Never writes settings or starts an agent session. Sends `Cache-Control: no-store`.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "has_models": false,
+  "has_providers": false,
+  "has_projects": false,
+  "bot_configured": false,
+  "agents": [
+    {
+      "id": "claude",
+      "label": "Claude",
+      "installed": true,
+      "enabled": false,
+      "signed_in": true,
+      "auth_summary": "Max",
+      "version": "2.1.0"
+    }
+  ],
+  "ollama": {
+    "reachable": true,
+    "base_url": "http://127.0.0.1:11434/v1",
+    "models": ["qwen3:32b"]
+  }
+}
+```
+
+- `has_models` is `true` when at least one active provider model, plugin model, or usable enabled external agent is already available.
+- `has_providers` is `true` when at least one API provider has been configured or enabled.
+- `has_projects` is `true` when at least one Project exists on this Core.
+- `bot_configured` is `true` when the primary Bot has been named and configured.
+- `agents` lists the supported external CLI agents (`claude`, `codex`, `cursor`, `grok`, `pi`, `dsh`). `signed_in` is `true`, `false`, or `null` when no full check has run yet. `auth_summary` and `version` are omitted when empty.
+- `ollama` probes the local Ollama tags endpoint with a short timeout. `reachable` is `false` and `models` is `[]` when Ollama is not running or does not answer in time.
+
+Errors:
+
+- `403` caller is not the first user of this Core
 
 Events: none.
 

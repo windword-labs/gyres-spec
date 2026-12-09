@@ -33,6 +33,7 @@ Response: `200`
       "name": "Mini Bot",
       "host": "mini",
       "address": "http://192.0.2.20:15100",
+      "addresses": ["http://192.0.2.20:15100", "http://198.51.100.7:15100"],
       "online": true,
       "last_seen": "2026-10-14T08:00:00Z",
       "paired_at": "2026-10-14T07:00:00Z"
@@ -54,7 +55,7 @@ Response: `200`
 - `enabled`: Bot peering is on. Off unless an administrator turned it on.
 - `advertise`: the Bonjour advertisement switch. `visible`: the advertisement is running (switch on and Core listens beyond loopback).
 - `name` and `host`: what this Core tells a peer when pairing (the Bot's name, else `Gyres`; the host name).
-- `peers[]`: paired Cores. `address` is the last address it answered at. `online` is true when it answered or called within the last 3 minutes. `last_seen` is omitted until then. `trusted` is true when an administrator enabled persistent trust for this peer (omitted when false). `grant`, present only while an in-memory temporary peer allowance is active, carries `scope` (`15m`, `30m`, `2h` or `turn`), `granted_at`, and either `expires_at` (for timed scopes) or `session_id` (for `turn`). Keys are never returned.
+- `peers[]`: paired Cores. `address` is the primary saved address (last address it answered at, `addresses[0]`); `addresses` is the full ordered list of saved addresses (up to 8, tried in order). `online` is true when it answered or called within the last 3 minutes. `last_seen` is omitted until then. `trusted` is true when an administrator enabled persistent trust for this peer (omitted when false). `grant`, present only while an in-memory temporary peer allowance is active, carries `scope` (`15m`, `30m`, `2h` or `turn`), `granted_at`, and either `expires_at` (for timed scopes) or `session_id` (for `turn`). Keys are never returned.
 - `discovered[]`: Cores seen on the local network in the last few minutes, one entry per instance, this Core excluded; empty while pairing is off. `urls` are its advertised plain-HTTP IPv4 addresses, best first (on a subnet this Core is on, then private, then others); `url` is the first. `paired` tells whether that instance is already a peer. A discovered entry is only a hint: anything on the network can claim an instance id.
 
 Errors:
@@ -207,24 +208,31 @@ Events: `peers.changed`.
 
 ### PUT /v1/peers/{peer}
 
-Auth: admin
-Effect: Updates owner-controlled settings on a paired peer. Setting `trusted` to `true` lets future turns from this peer follow this Core's regular tool approval policy instead of prompting on every non-read-only action. Hard once-only guards (such as the process guard) remain strictly enforced. Peer keys and hook tokens cannot call this route.
+Auth: admin (or loopback host credential)
+Effect: Updates owner-controlled settings on a paired peer: persistent trust (`trusted`), display name (`name`), and/or saved addresses (`addresses`). Preserves the peer's keys, `instance_id`, `host`, `paired_at`, and active temporary grants. Setting `trusted` to `true` lets future turns from this peer follow this Core's regular tool approval policy instead of prompting on every non-read-only action. Hard once-only guards (such as the process guard) remain strictly enforced. Updating `addresses` immediately triggers a peer probe and outbox flush so Core reconnects on the updated address list without re-pairing. Peer keys and hook tokens cannot call this route.
 
 Path: `peer` the peer's `instance_id`.
 
 Request:
 
 ```json
-{ "trusted": true }
+{
+  "trusted": true,
+  "name": "Mini Bot",
+  "addresses": ["http://192.0.2.20:15100", "http://198.51.100.7:15100"]
+}
 ```
 
-- `trusted` (boolean, required): whether this paired peer is persistently trusted. No other fields.
+- All fields are optional, but at least one of `trusted`, `name`, or `addresses` must be present; unknown fields are rejected.
+- `trusted` (boolean): whether this paired peer is persistently trusted.
+- `name` (string): 1 to 60 characters after control characters are removed and whitespace is trimmed.
+- `addresses` (string array): 1 to 8 `http` or `https` origins (bare `host:port` defaults to `http://`), lowercased scheme and host, trailing slashes stripped, deduplicated preserving order; rejects empty entries, credentials, paths, queries, fragments, invalid ports, and bind-all hosts (`0.0.0.0`, `[::]`).
 
 Response: `200`, the updated entry of `peers[]` as in `GET /v1/peering`.
 
 Errors:
 
-- `400` invalid request or missing `trusted` boolean
+- `400` invalid request, no updatable field provided, invalid `name`, or invalid/empty/`>8` `addresses`
 - `403` administrator key required
 - `404` peer not found
 
@@ -334,6 +342,7 @@ Response: `200`
       "name": "Mini Bot",
       "host": "mini",
       "address": "http://192.0.2.20:15100",
+      "addresses": ["http://192.0.2.20:15100"],
       "online": true,
       "last_seen": "2026-10-14T08:00:00Z",
       "paired_at": "2026-10-14T07:00:00Z",
