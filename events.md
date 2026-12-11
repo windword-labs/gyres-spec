@@ -62,7 +62,7 @@ Sent once when the stream opens, before any other frame.
   "version": "1.4.0",
   "instance_id": "0123456789abcdef0123456789abcdef",
   "storage_space": { "data": "ok", "home": "low" },
-  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed", "skills.changed", "open_artifact.open", "open_artifact.wake_draft", "triggers.changed"]
+  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed", "skills.changed", "triggers.changed"]
 }
 ```
 
@@ -430,51 +430,6 @@ Core's HTTPS state or settings changed: anything `GET /v1/tls` reports except th
 No `session_id`.
 
 Refetch: an administrator reads `GET /v1/tls`.
-
-### open_artifact.open
-
-The Open Artifact bridge asked to show an artifact for a conversation. Optional: listed in `ready.publishes`.
-
-```json
-{
-  "type": "open_artifact.open",
-  "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
-  "artifact_id": "art_123",
-  "artifact_url": "open-artifact://artifact/art_123",
-  "proxy_url": "/v1/open-artifact/proxy/0123456789abcdef0123456789abcdef/a/art_123",
-  "title": "Quarterly Slides",
-  "auto_open": true
-}
-```
-
-- `session_id` is the conversation handle.
-- `artifact_id` and `artifact_url` identify the artifact.
-- `proxy_url` is a short-lived capability-token URL relative to Core.
-- `auto_open` reflects the plugin setting for automatically opening the embedded tab.
-
-Refetch: none; open `proxy_url` in the conversation's content panel when `auto_open` is true.
-
-### open_artifact.wake_draft
-
-An owner comment or Ask request from Open Artifact was routed to the chat composer because `wake_to_composer` is enabled. Optional: listed in `ready.publishes`.
-
-```json
-{
-  "type": "open_artifact.wake_draft",
-  "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
-  "draft_id": "oad_0123456789ab",
-  "artifact_id": "art_123",
-  "artifact_url": "open-artifact://artifact/art_123",
-  "title": "Quarterly Slides",
-  "text": "[Artifact comment sent to agent]\nPlease update slide 2"
-}
-```
-
-- `session_id` is the conversation handle.
-- `draft_id` is the pending draft under `GET /v1/sessions/{id}/open-artifact/wake-drafts`.
-- `text` is the owner's draft text to populate into the conversation composer without sending.
-
-Refetch: `GET /v1/sessions/{id}/open-artifact/wake-drafts`; place each `text` into the conversation's composer draft once and `DELETE /v1/sessions/{id}/open-artifact/wake-drafts/{draft_id}` after it is accepted. Never start a turn from this event.
 
 ## Run events (GET /v1/sessions/{id}/events)
 

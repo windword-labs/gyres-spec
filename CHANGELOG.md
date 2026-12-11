@@ -16,6 +16,20 @@ Each entry:
     - What changed (endpoint, field or event).
       Migration: what a client must do.
 
+## api_version 9 (unreleased)
+
+- The external artifact integration endpoints (`GET /v1/open-artifact/status`,
+  `POST /v1/sessions/{id}/open-artifact/view`,
+  `GET /v1/sessions/{id}/open-artifact/wake-drafts`,
+  `DELETE /v1/sessions/{id}/open-artifact/wake-drafts/{draft}`,
+  `GET /v1/open-artifact/proxy/{token}/{path...}`, and
+  `POST /v1/open-artifact/proxy/{token}/{path...}`) and event types
+  (`open_artifact.open`, `open_artifact.wake_draft`) are gone.
+  Migration: stop requesting those routes or listening for those events; use
+  the built-in artifact list (`GET /v1/sessions/{id}/artifacts`,
+  `session.artifacts`) and file preview (`POST /v1/sessions/{id}/preview`,
+  `GET /v1/preview/{token}/{path...}`) instead.
+
 ## api_version 8 (Gyres 0.135.0)
 
 - `GET /v1/local-agents/{agent}/account-usage` now answers `403` to a

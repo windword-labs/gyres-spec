@@ -50,7 +50,7 @@ Response: `200`
   "supported": true,
   "binary": "/var/lib/gyres/browser/bin/agent-browser",
   "chrome": "/var/lib/gyres/browser/chrome/chrome",
-  "version": "0.41.1",
+  "version": "0.45.0",
   "log": "/var/lib/gyres/browser/install.log"
 }
 ```
@@ -63,7 +63,7 @@ Response: `200`
 - `supported` is true on macOS Apple silicon, Linux amd64, Linux arm64, Windows amd64 and Windows arm64.
 - `binary` is the path of the browser program on the Core host. It is present even when the file is not there yet.
 - `chrome` is the path of the Chrome executable. Omitted when none is published.
-- `version` is the browser release this Core installs (`0.41.1`).
+- `version` is the browser release this Core installs (`0.45.0`).
 - `log` is the path of the install log on the Core host. It is present before the first install.
 - The response is not `Cache-Control: no-store`. Poll this route while `state` is `installing`. An install gives up after 15 minutes and then `state` is `error`.
 
