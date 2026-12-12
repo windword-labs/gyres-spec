@@ -6,7 +6,7 @@ A failed request uses the JSON error body: `error` is the message named below.
 
 Request `id` and grant `id` are 32 lowercase hex characters. Timestamps are UTC.
 
-`config.mode` is the attended policy: `ask`, `edit`, `auto` or `allow`. The initial value is `ask`. `config.unattended` is the policy for a call with `unattended` true (a scheduled run), used instead of `mode`: `deny`, `wait`, `auto` or `allow`. The initial value is `deny`. `config.allow_quick_bypass` (boolean, default `true`) controls whether frontends allow switching directly to `allow` (Bypass) from the conversation composer quick picker. `config.auto_reviewer_model` (string, optional, `provider_id/model`) selects the Core provider model used to review gray-zone calls in `auto` mode; when empty or omitted, Core uses the conversation's own model at its lowest effort.
+`config.mode` is the attended policy: `ask`, `edit`, `auto` or `allow`. The initial value is `ask`. `config.unattended` is the policy for a call with `unattended` true (a scheduled run), used instead of `mode`: `deny`, `wait`, `auto` or `allow`. The initial value is `deny`. `config.subagent_policy` is the independent approval policy for delegated subagents: `auto` (default), `allow`, or `follow_parent`. `config.allow_quick_bypass` (boolean, default `true`) controls whether frontends allow switching directly to `allow` (Bypass) from the conversation composer quick picker. `config.auto_reviewer_model` (string, optional, `provider_id/model`) selects the Core provider model used to review gray-zone calls in `auto` mode; when empty or omitted, Core uses the active task's Core model (when non-external) or the conversation's own model at its lowest effort.
 
 - `ask` asks, unless a grant covers the call.
 - `edit` does the same, and also allows `write` and `edit` when the target file is inside the conversation's working directory or a workspace root. It does not by itself allow other tools.
@@ -16,6 +16,9 @@ Request `id` and grant `id` are 32 lowercase hex characters. Timestamps are UTC.
 - Unattended `wait` leaves the request `pending` until a client decides it.
 - Unattended `auto` runs the same three-layer `auto` evaluation, but any escalation to ask is denied (`status` `denied`, `resolver` `policy:unattended`) instead of waiting for a person.
 - Unattended `allow` runs the unattended call without a request.
+- Subagent `auto` (default) evaluates a delegated subagent's calls through the three-layer `auto` funnel even when the parent is `ask` or the run is unattended (`unattended: "deny"`), after `once_only`, strict, and host-only checks. Escalations (`ask`) open a pending card attributed to `policy_session` when attended, cleanly deny (`policy:unattended`) when unattended `deny`, or wait when unattended `wait`. External-agent subagents have no native auto-evaluator and fall back safely to the parent card or unattended policy.
+- Subagent `allow` permits a delegated subagent's ordinary tools (attended and unattended) without creating cards, while still enforcing `once_only`, strict, host-only, and Bot directory guards.
+- Subagent `follow_parent` applies the parent conversation's attended mode or unattended policy unchanged.
 
 A request with `once_only` true is never covered by a mode, a grant or unattended `allow`. An unattended one is denied under every unattended policy, and `reason` is `unattended runs refuse operations only a person may approve; it would have hit:` followed by a newline and `resource`. This is `exec_command` when it would signal a process Core did not start. Clipboard and recording ask unless a grant covers them; `mode` and unattended `allow` do not. An ordinary app asks unless the owner's app mode already allows it. An app reserved to the Core host never creates a request. A blocked app, or an app outside an allow list, fails without a request. An external agent, a plugin tool, and an MCP tool other than the managed browser follow `ask`, `edit` and `allow` like any other call.
 
@@ -77,7 +80,7 @@ Response: `200`
     }
   ],
   "state": {
-    "config": {"mode": "ask", "unattended": "deny", "allow_quick_bypass": true},
+    "config": {"mode": "ask", "unattended": "deny", "subagent_policy": "auto", "allow_quick_bypass": true},
     "grants": [
       {
         "tool_wide": true,
@@ -104,7 +107,7 @@ Response: `200`
 - `state.config` is the policy above. `state.grants` is every grant, in stored order, or `[]`. `state.session_modes`, `state.project_modes`, and `state.bot_modes` map a conversation, Project, or Bot id to `ask`, `edit`, `auto` or `allow`, or `{}`. Non-first users receive empty maps for `project_modes` and `bot_modes`.
 - `requests` is the history page, newest `created_at` first, every `status`, after the `session_id` filter. `total` is the filtered count before paging. `next_offset` is the index just after this page; it equals `total` when this page reaches the end.
 - `pending` is the number of requests with `status` `pending`, across every conversation. `pending_requests` is those requests, newest first, not paged and not filtered. A waiting request is also in `requests` when the filter and the page include it.
-- Request fields that are present when set: `tool_identity` (string), `tool_wide` (true), `policy_session` (parent conversation id), `tool_label` (text to show), `once_only` (true), `peer_id` (triggering peer Core instance id), `peer_name` (peer display name), `peer_grantable` (true only when forced by peer provenance and not a hard once-only guard such as the process guard), `scope`, `reason`, `resolver`, `finished_at`. They are omitted when empty. `unattended` false is still present.
+- Request fields that are present when set: `tool_identity` (string), `tool_wide` (true), `policy_session` (parent conversation id), `tool_label` (text to show), `once_only` (true), `peer_id` (triggering peer Core instance id), `peer_name` (peer display name), `peer_grantable` (true only when forced by peer provenance and not a hard once-only guard such as the process guard), `scope`, `reason`, `resolver`, `finished_at`. They are omitted when empty. `unattended` false is still present. When `auto` mode escalates a call to a `pending` card, `reason` holds the redline or auto-reviewer rationale until the request is decided (at which point `reason` reflects the final decision).
 - `tool` is the tool name. For an external agent it is `codex`, `grok`, `pi` or `claude`. `tool_identity` is then `agent:<agent>`, or `agent:<agent>:<operation>` when the grant covers one operation type; `tool_label` is the agent name, or that name, ` · `, and a short operation phrase. A plugin tool uses a `plugin:` identity. `tool_label` is otherwise a short label such as `exec_command · process guard` or `Computer use / ` plus the app name.
 - `resource` is the text to show for the target. For `write` and `edit` it is the absolute file path. Otherwise it is a description of the call, often the arguments as JSON text. `input` is the tool arguments as a JSON value. `cwd` is the working directory. `run_id` identifies the run that asked. `tool_call_id` identifies the call inside that run.
 - `resolver` is set when this route did not make the decision. It is `hook:` plus a handler id when a hook allowed that one call, `peer_grant:` plus a peer instance id when an active temporary peer allowance approved it, `panel:` plus a plugin id when a plugin panel did, `auto:rule` when `auto` mode's deterministic safe rules approved it, or `auto:classifier` when `auto` mode's reviewer model approved it; those approved records have `scope` `once`. It is `auto:classifier` on a `denied` record blocked by the reviewer model, or `policy:unattended` on a `denied` record that the unattended policy refused (including a once-only request or an `auto` escalation in an unattended run).
@@ -125,11 +128,12 @@ Effect: Replaces the global attended mode and the unattended policy. Grants and 
 Request:
 
 ```json
-{"mode": "ask", "unattended": "deny", "allow_quick_bypass": true, "auto_reviewer_model": ""}
+{"mode": "ask", "unattended": "deny", "subagent_policy": "auto", "allow_quick_bypass": true, "auto_reviewer_model": ""}
 ```
 
 - `mode` (string, required) is `ask`, `edit`, `auto` or `allow`.
 - `unattended` (string, required) is `deny`, `wait`, `auto` or `allow`.
+- `subagent_policy` (string, optional) is `auto` (default), `allow`, or `follow_parent`. When omitted, the stored value is preserved. Invalid values are refused with `409` `invalid approval mode`. Changing `subagent_policy` expires waiting requests like `mode` and `unattended`.
 - `allow_quick_bypass` (boolean, optional): when omitted, the stored value is preserved (default `true`). Changing `allow_quick_bypass` alone saves without expiring waiting requests.
 - `auto_reviewer_model` (string, optional): `provider_id/model` for `auto` mode's gray-zone classifier, or `""` to use the conversation's own model at its lowest effort. When omitted, the stored value is preserved. Changing `auto_reviewer_model` alone saves without expiring waiting requests.
 - `mode` and `unattended` are replaced together. Omitting either one, or any other value, is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.

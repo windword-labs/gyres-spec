@@ -1254,7 +1254,7 @@ Events: none.
 ### GET /v1/sessions/{id}/artifacts
 
 Auth: any key
-Effect: Returns the files `show_artifact` showed beside the conversation ([Artifacts](../../docs/artifacts.md)), oldest first. The last one is `current`. A lane handle reads its main conversation's list.
+Effect: Returns the files `stage_artifact` (or legacy `show_artifact`) staged beside the conversation ([Artifacts](../../docs/artifacts.md)), oldest first. The last one is `current`. A lane handle reads its main conversation's list.
 
 Path: `id` session id or lane handle.
 
@@ -1404,3 +1404,251 @@ Errors:
 - `500` the recap could not be saved
 
 Events: `session.recap`
+
+### GET /v1/sessions/{id}/browser
+
+Auth: any key
+Effect: Reports whether this conversation has an active managed browser session, its current control mode, any pending login handoff, any active assistant browser action, and an aggregated `tabs` list of all active managed browser slots in this conversation's family (the conversation itself plus any active child subagent browser sessions when `id` is a root conversation). When active, mints a short-lived capability WebSocket URL for streaming and interacting with each active tab. Never spawns a browser. Grants live in memory only: one hour, extended on each connection, at most 4096 (oldest evicted), revoked when the browser closes, and dropped when Core restarts. Sends `Cache-Control: no-store`.
+
+Path: `id` session id or lane handle.
+
+Request: no body.
+
+Response: `200`
+
+When no browser is active for this conversation (top-level `active` remains `false` even when child subagent browsers are listed in `tabs`):
+
+```json
+{
+  "active": false,
+  "mode": "idle",
+  "tabs": []
+}
+```
+
+When a browser is active:
+
+```json
+{
+  "active": true,
+  "mode": "waiting_login",
+  "current_url": "https://example.com/login",
+  "ws_url": "/v1/browser-stream/0123456789abcdef0123456789abcdef",
+  "expires_at": "2026-10-14T13:00:00Z",
+  "handoff": {
+    "id": "0123456789abcdef0123456789abcdef",
+    "reason": "Sign in to your account and complete two-factor verification.",
+    "url": "https://example.com/login",
+    "initial_url": "https://example.com/login",
+    "requested_at": "2026-10-14T12:00:00Z"
+  },
+  "tabs": [
+    {
+      "session_id": "2026-10-14T12-00-00_00000000-0000-0000-0000-000000000000",
+      "is_self": true,
+      "is_child": false,
+      "label": "Main",
+      "active": true,
+      "current_url": "https://example.com/login",
+      "ws_url": "/v1/browser-stream/0123456789abcdef0123456789abcdef",
+      "expires_at": "2026-10-14T13:00:00Z",
+      "mode": "waiting_login",
+      "handoff": {
+        "id": "0123456789abcdef0123456789abcdef",
+        "reason": "Sign in to your account and complete two-factor verification.",
+        "url": "https://example.com/login",
+        "initial_url": "https://example.com/login",
+        "requested_at": "2026-10-14T12:00:00Z"
+      }
+    }
+  ]
+}
+```
+
+- `mode` is `idle` (inactive, or active after a turn finished), `bot` (operated by the assistant; client pointer/keyboard/touch frames are dropped over the stream), `human` (manual control; idle reclamation and slot eviction are paused), or `waiting_login` (paused for a human sign-in or verification handoff; idle reclamation and slot eviction are paused).
+- `current_url` is the latest observed page URL when known (omitted when empty). While `mode` is `waiting_login`, Core periodically observes URL changes and publishes `session.browser` only when the URL changes.
+- `active_action` is present only while `mode` is `bot` and a browser tool call is currently executing (e.g. `open`, `click`, `fill`, `snapshot`, `read`, `scroll`, `press`, `screenshot`, `get_url`).
+- `ws_url` is a Core-relative path for a WebSocket upgrade. The token is 32 lowercase hexadecimal characters.
+- `expires_at` is one hour after this call, UTC.
+- `handoff` is present only while `mode` is `waiting_login` (`url` is the requested URL when supplied; `initial_url` is the page URL captured when `waiting_login` began after any requested navigation; both are omitted when empty).
+- `tabs` lists every active browser slot in this conversation's family (always an array; empty when none are active). Each entry carries `session_id`, `is_self`, `is_child`, `label` (`"Main"` for the root conversation, or the subagent's task name/title for a child), `active`, `mode`, `ws_url`, `expires_at`, and optional `current_url`, `handoff`, and `active_action`. Completed subagents' active browsers remain listed as `mode: "idle"` until closed by the user or reclaimed after the idle timeout. Control requests for a child tab target `POST /v1/sessions/{tab.session_id}/browser/control`.
+
+Errors:
+
+- `404` session not found
+- `500` the token could not be generated
+
+Events: `session.browser` is sent when the conversation's managed browser (or a child subagent's managed browser) opens, navigates, changes control mode, active action, or login handoff state, closes, or is reaped.
+
+### POST /v1/sessions/{id}/browser/control
+
+Auth: any key
+Effect: Controls the conversation's managed browser: starts it manually in `human` mode, navigates or reloads while not under assistant control, switches between `bot` and `human` control, resolves or cancels a pending login handoff, or closes the browser. Persists browser login storage state on hand-back, continue, manual navigation, and close. Sends `Cache-Control: no-store`.
+
+Path: `id` session id or lane handle.
+
+Request: JSON object (at most 8192 bytes).
+
+```json
+{
+  "action": "open",
+  "url": "https://example.com"
+}
+```
+
+- `action` (string, required):
+  - `open`: starts the conversation's managed browser in `human` mode (with optional HTTP(S) `url`, or a blank page when omitted). Refused with `409` while `mode` is `bot`.
+  - `navigate`: navigates the active browser to the required HTTP(S) `url`. Refused with `409` when inactive or while `mode` is `bot`.
+  - `back`, `forward`, `reload`: navigates browser history or reloads the current page. Refused with `409` when inactive or while `mode` is `bot`.
+  - `take_over`: transitions an active browser from `bot` or `idle` to `human`, immediately allowing interactive stream input.
+  - `hand_back`: saves persistent storage state; resolves a pending login handoff when in `waiting_login`, otherwise returns from `human` to `bot` (if an assistant action is waiting) or `idle`.
+  - `continue`: resolves a pending login handoff (optional `handoff_id` must match when provided), persists storage state, and returns control to the assistant.
+  - `cancel`: cancels a pending login handoff (optional `handoff_id` must match when provided) and leaves the browser in `human` mode.
+  - `close`: saves persistent storage state, cancels any pending handoff, and closes the conversation's browser.
+- `url` (string, optional for `open`, required for `navigate`): must be an `http://` or `https://` URL.
+- `handoff_id` (string, optional for `continue` and `cancel`): when provided, must match the active pending handoff id.
+
+Response: `200`, the same object as `GET /v1/sessions/{id}/browser`.
+
+Errors:
+
+- `400` invalid json, unsupported action, or invalid non-HTTP(S) URL
+- `404` session not found
+- `409` browser is not active, browser is currently controlled by the assistant, or no matching login handoff is pending
+- `503` managed browser is unavailable or could not be prepared
+- `500` the browser operation failed
+
+Events: `session.browser` is sent when the browser opens, changes mode or handoff state, or closes.
+
+### GET /v1/browser-stream/{token}
+
+Auth: none
+Effect: Upgrades to a WebSocket proxying the live viewport stream and interactive mouse/keyboard input of the managed browser granted by `token`. No access key is required because browser WebSocket clients cannot attach an `Authorization` header; the 128-bit token in the path is the credential. Each connection extends the grant by one hour. While the session's control `mode` is `bot`, client `input_mouse`, `input_keyboard`, and `input_touch` frames are dropped by Core while `ack` and `config` messages continue flowing; interactive input is forwarded in `idle`, `human`, and `waiting_login`.
+
+Path: `token` the 32-character token from `GET /v1/sessions/{id}/browser`.
+
+Query:
+
+- `maxFps` (integer, optional): maximum frames per second forwarded to the upstream stream, clamped to `1` through `30` (default `15`). Ack pacing is always enabled.
+
+Request: WebSocket upgrade (`Upgrade: websocket`).
+
+Response: `101 Switching Protocols` bidirectional JSON WebSocket relay carrying upstream frames (`status`, `tabs`, `url`, `frame`, `console`) and client messages (`ack`, `config`, `input_mouse`, `input_keyboard`, `input_touch`). Closes cleanly when either side disconnects or the browser session ends.
+
+Errors:
+
+- `404` unknown or expired token, the conversation is gone, or the browser session is no longer active on the granted stream port. Plain text `404 page not found`, not the JSON envelope.
+- `502` `browser stream unavailable` when the local browser stream cannot be reached
+
+Events: none.
+
+### GET /v1/browser/cookie-sources
+
+Auth: admin (first user only)
+Effect: Lists browser profiles detected on Core's host that can be inspected for selective cookie import into the managed browser. Sends `Cache-Control: no-store`. Never returns filesystem paths or cookie values. Nothing is changed.
+
+Request: none.
+
+Response: `200`, JSON object.
+
+```json
+{
+  "sources": [
+    {
+      "id": "chrome-a1b2c3d4e5f6",
+      "browser": "chrome",
+      "profile": "Personal",
+      "label": "Chrome · Personal",
+      "supported": true,
+      "cookie_db_present": true
+    }
+  ]
+}
+```
+
+- `browser` is one of `chrome`, `edge`, `brave`, `firefox`, `safari`.
+- `supported` is `false` when the browser's cookie encryption cannot be decrypted on this host OS (for example Windows Chromium `app_bound_encryption` or Linux `chromium_unsupported_platform`), with `unsupported_reason` explaining why.
+- `needs_permission` is `true` when the OS blocks reading the cookie store (for example macOS Safari without Full Disk Access), accompanied by `permission_hint`.
+- `cookie_db_present` indicates whether a readable cookie database file was found for the profile.
+- `install` (optional) identifies packaged Linux Firefox installations (`snap`, `flatpak`).
+
+Errors:
+
+- `403` caller is not an administrator of the first user
+
+Events: none.
+
+### GET /v1/browser/cookie-sources/{source}/sites
+
+Auth: admin (first user only)
+Effect: Reads the domain inventory (domain name and cookie count) of one host browser source from an isolated temporary copy of its cookie store. Sends `Cache-Control: no-store`. Never decrypts or returns raw cookie values. Nothing is changed.
+
+Path: `source` a source `id` returned by `GET /v1/browser/cookie-sources`.
+
+Request: none.
+
+Response: `200`, JSON object.
+
+```json
+{
+  "sites": [
+    { "domain": "github.com", "count": 12 }
+  ]
+}
+```
+
+- `sites` is deduplicated by registrable domain and sorted lexicographically.
+
+Errors:
+
+- `400` invalid request or unsupported browser source (`app_bound_encryption`, `chromium_unsupported_platform`)
+- `403` caller is not an administrator of the first user, or host OS permission is required (`full_disk_access_required`)
+- `404` `source_not_found`
+- `500` `database_unreadable` or `malformed_binarycookies`
+
+Events: none.
+
+### POST /v1/browser/import-cookies
+
+Auth: admin (first user only)
+Effect: Reads and decrypts cookies strictly for the requested domains inside Core (never returning raw cookie values over HTTP or logging them), merges them atomically into the managed browser's persistent storage state (`0600`) without wiping existing logins or origin storage, and reloads storage state into the active `session_id` browser when it is running and not in `bot` mode. Sends `Cache-Control: no-store`.
+
+Request: JSON object (at most 65536 bytes).
+
+```json
+{
+  "source": "chrome-a1b2c3d4e5f6",
+  "domains": ["github.com", "linear.app"],
+  "session_id": "20261014-120000-abcd1234"
+}
+```
+
+- `source` (string, required): source `id` from `GET /v1/browser/cookie-sources`.
+- `domains` (array of strings, required, non-empty): registrable domains or hosts whose cookies should be imported.
+- `session_id` (string, optional): active conversation id whose running managed browser should reload the updated storage state (skipped when inactive or in `bot` mode).
+
+Response: `200`, JSON object.
+
+```json
+{
+  "imported": 12,
+  "skipped": 2,
+  "failed": 0,
+  "reloaded": true
+}
+```
+
+- `imported`: number of cookies merged into persistent browser storage state.
+- `skipped`: number of matching cookies skipped (expired or empty name).
+- `failed`: number of matching cookies that failed decryption.
+- `reloaded`: `true` when storage state was reloaded into the running `session_id` browser.
+
+Errors:
+
+- `400` invalid request or unsupported source (`app_bound_encryption`, `chromium_unsupported_platform`)
+- `403` caller is not an administrator of the first user, `full_disk_access_required`, or `keychain_denied`
+- `404` `source_not_found` or `session not found` (when `session_id` is invalid or missing)
+- `503` managed browser is unavailable
+- `500` `keychain_failed`, `database_unreadable`, `malformed_binarycookies`, or persistence failure
+
+Events: none.

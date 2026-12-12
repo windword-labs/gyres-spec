@@ -565,6 +565,7 @@ Response: `200`
       "call_id": "call_1",
       "delivered": false,
       "cwd": "/work/parser",
+      "preset": "worker",
       "state": "running",
       "reason": ""
     }
@@ -579,6 +580,7 @@ Response: `200`
 - `outcome` is present once delivered, and is the recorded result state (`completed`, `failed`, `cancelled`, or another task state).
 - `cwd` is present only when the child's working directory differs from the parent's.
 - `executor` is present when the child runs on an external agent (`codex`, `grok`, `pi`, `claude`, `cursor` or `dsh`).
+- `preset` is the built-in subagent role preset (`research`, `worker`, or `review`) when recorded on the child task. Absent on children created by older Cores. When `subagent` spawns a child, it may also pass optional `context` (`none`, `summary`, or `fork`) to prepend a bounded parent user/assistant text digest or excerpt to the child's initial prompt.
 - `state` while the child runs is `running`, `pausing`, `paused` or `waiting_children`; while its task is pending, the child conversation's [run state](#get-v1sessionsidrun-state) (`interrupted`, `paused`, `blocked`), with `reason_code`; otherwise the task state (`completed`, `failed`, `cancelled`). A child whose start was never recorded is `failed` with `reason` `子任务启动记录不完整`. After delivery, `state` is `outcome`, or `completed` when no outcome was stored, and `reason` may be `已交付；后续执行见子会话`.
 - `reason` is present when the task has one.
 - `result` is present once the child has finished and is not still running. It is the child's assistant text, cut at 16000 characters with a trailing `\n[Result truncated; use session_search with child session ID for full history.]`, plus the task error when there is one. After delivery it is the summary stored at delivery.
@@ -588,6 +590,70 @@ Errors:
 
 - `404` session not found
 - `500` a child's result could not be read
+
+Events: none.
+
+### GET /v1/subagent-settings
+
+Auth: any key
+Effect: Reads Core-wide subagent orchestration settings, including the main-chat orchestration mode and optional per-preset model overrides.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "orchestration_mode": "balanced",
+  "orchestration_first": true,
+  "preset_models": {
+    "research": "",
+    "worker": "",
+    "review": ""
+  }
+}
+```
+
+- `orchestration_mode` controls how attended ordinary and Project main chats balance direct tool execution against subagent delegation (`"balanced"` by default, `"strict"`, or `"direct"`). Bot conversations, subagents, goal runs, and unattended runs are unaffected.
+  - `"balanced"` (default): main chats keep all tools (heavy tools remain deferred behind `tool_search`) with context-hygiene guidance to handle 1–2 quick, low-noise steps inline and delegate broad research, multi-file edits, noisy builds/scripts, parallel background browsing, and reviews to `subagent`.
+  - `"strict"`: main chats strip `write`, `edit`, `exec_command`, `run_code`, `skill_manage`, `computer_use`, and non-read-only non-browser MCP tools while keeping light inspection, planning, memory, display, interactive managed browser (`browser_*` and `browser_request_login`, respecting `browser` `tools_off`), plugin, read-only MCP, `skill_install`, and `subagent`.
+  - `"direct"`: main chats keep all tools and handle tasks directly by default, spawning `subagent` only when explicitly requested or when parallel fan-out is clearly beneficial.
+- `orchestration_first` is a backward-compatible boolean projection of `orchestration_mode` (`true` for `"balanced"` and `"strict"`, `false` for `"direct"`).
+- `preset_models` always contains keys `research`, `worker`, and `review`. An empty string means the preset inherits the parent conversation's model; a non-empty value is `<provider_id>/<model>` (or an enabled external agent model on `worker`). If a saved preset model later becomes unavailable or disallowed for the parent turn, subagent spawn falls back to the parent conversation's model.
+
+Errors: none.
+
+Events: none.
+
+### PUT /v1/subagent-settings
+
+Auth: admin
+Effect: Updates Core-wide subagent orchestration settings atomically. Omitted top-level fields and omitted keys inside `preset_models` keep their existing values; setting a preset value to `""` clears that override so it follows the parent conversation.
+
+Request:
+
+```json
+{
+  "orchestration_mode": "balanced",
+  "preset_models": {
+    "research": "openai/gpt-5-mini",
+    "worker": "",
+    "review": "anthropic/claude-sonnet-4"
+  }
+}
+```
+
+- `orchestration_mode` (optional string): `"balanced"`, `"strict"`, or `"direct"`. Takes precedence when changed alongside `orchestration_first`.
+- `orchestration_first` (optional legacy boolean): when `orchestration_mode` is omitted (or echoed unchanged by an older client while flipping `orchestration_first`), `false` sets `"direct"` and `true` sets `"balanced"`.
+- `preset_models` (optional object): valid keys are `research`, `worker`, and `review`. Each non-empty value must name an available `<provider_id>/<model>`. Read-only presets (`research` and `review`) reject external-agent models.
+
+Response: `200` — the resolved settings object in the same shape as `GET /v1/subagent-settings`.
+
+Errors:
+
+- `400` invalid JSON, unknown field, invalid `orchestration_mode`, unknown preset key, external agent configured on a read-only preset, or unknown/unavailable model
+- `403` administrator key required
+- `500` settings could not be saved
 
 Events: none.
 

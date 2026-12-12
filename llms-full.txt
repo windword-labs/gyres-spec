@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v1.0.1. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v1.0.2. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -2143,7 +2143,7 @@ A failed request uses the JSON error body: `error` is the message named below.
 
 Request `id` and grant `id` are 32 lowercase hex characters. Timestamps are UTC.
 
-`config.mode` is the attended policy: `ask`, `edit`, `auto` or `allow`. The initial value is `ask`. `config.unattended` is the policy for a call with `unattended` true (a scheduled run), used instead of `mode`: `deny`, `wait`, `auto` or `allow`. The initial value is `deny`. `config.allow_quick_bypass` (boolean, default `true`) controls whether frontends allow switching directly to `allow` (Bypass) from the conversation composer quick picker. `config.auto_reviewer_model` (string, optional, `provider_id/model`) selects the Core provider model used to review gray-zone calls in `auto` mode; when empty or omitted, Core uses the conversation's own model at its lowest effort.
+`config.mode` is the attended policy: `ask`, `edit`, `auto` or `allow`. The initial value is `ask`. `config.unattended` is the policy for a call with `unattended` true (a scheduled run), used instead of `mode`: `deny`, `wait`, `auto` or `allow`. The initial value is `deny`. `config.subagent_policy` is the independent approval policy for delegated subagents: `auto` (default), `allow`, or `follow_parent`. `config.allow_quick_bypass` (boolean, default `true`) controls whether frontends allow switching directly to `allow` (Bypass) from the conversation composer quick picker. `config.auto_reviewer_model` (string, optional, `provider_id/model`) selects the Core provider model used to review gray-zone calls in `auto` mode; when empty or omitted, Core uses the active task's Core model (when non-external) or the conversation's own model at its lowest effort.
 
 - `ask` asks, unless a grant covers the call.
 - `edit` does the same, and also allows `write` and `edit` when the target file is inside the conversation's working directory or a workspace root. It does not by itself allow other tools.
@@ -2153,6 +2153,9 @@ Request `id` and grant `id` are 32 lowercase hex characters. Timestamps are UTC.
 - Unattended `wait` leaves the request `pending` until a client decides it.
 - Unattended `auto` runs the same three-layer `auto` evaluation, but any escalation to ask is denied (`status` `denied`, `resolver` `policy:unattended`) instead of waiting for a person.
 - Unattended `allow` runs the unattended call without a request.
+- Subagent `auto` (default) evaluates a delegated subagent's calls through the three-layer `auto` funnel even when the parent is `ask` or the run is unattended (`unattended: "deny"`), after `once_only`, strict, and host-only checks. Escalations (`ask`) open a pending card attributed to `policy_session` when attended, cleanly deny (`policy:unattended`) when unattended `deny`, or wait when unattended `wait`. External-agent subagents have no native auto-evaluator and fall back safely to the parent card or unattended policy.
+- Subagent `allow` permits a delegated subagent's ordinary tools (attended and unattended) without creating cards, while still enforcing `once_only`, strict, host-only, and Bot directory guards.
+- Subagent `follow_parent` applies the parent conversation's attended mode or unattended policy unchanged.
 
 A request with `once_only` true is never covered by a mode, a grant or unattended `allow`. An unattended one is denied under every unattended policy, and `reason` is `unattended runs refuse operations only a person may approve; it would have hit:` followed by a newline and `resource`. This is `exec_command` when it would signal a process Core did not start. Clipboard and recording ask unless a grant covers them; `mode` and unattended `allow` do not. An ordinary app asks unless the owner's app mode already allows it. An app reserved to the Core host never creates a request. A blocked app, or an app outside an allow list, fails without a request. An external agent, a plugin tool, and an MCP tool other than the managed browser follow `ask`, `edit` and `allow` like any other call.
 
@@ -2214,7 +2217,7 @@ Response: `200`
     }
   ],
   "state": {
-    "config": {"mode": "ask", "unattended": "deny", "allow_quick_bypass": true},
+    "config": {"mode": "ask", "unattended": "deny", "subagent_policy": "auto", "allow_quick_bypass": true},
     "grants": [
       {
         "tool_wide": true,
@@ -2241,7 +2244,7 @@ Response: `200`
 - `state.config` is the policy above. `state.grants` is every grant, in stored order, or `[]`. `state.session_modes`, `state.project_modes`, and `state.bot_modes` map a conversation, Project, or Bot id to `ask`, `edit`, `auto` or `allow`, or `{}`. Non-first users receive empty maps for `project_modes` and `bot_modes`.
 - `requests` is the history page, newest `created_at` first, every `status`, after the `session_id` filter. `total` is the filtered count before paging. `next_offset` is the index just after this page; it equals `total` when this page reaches the end.
 - `pending` is the number of requests with `status` `pending`, across every conversation. `pending_requests` is those requests, newest first, not paged and not filtered. A waiting request is also in `requests` when the filter and the page include it.
-- Request fields that are present when set: `tool_identity` (string), `tool_wide` (true), `policy_session` (parent conversation id), `tool_label` (text to show), `once_only` (true), `peer_id` (triggering peer Core instance id), `peer_name` (peer display name), `peer_grantable` (true only when forced by peer provenance and not a hard once-only guard such as the process guard), `scope`, `reason`, `resolver`, `finished_at`. They are omitted when empty. `unattended` false is still present.
+- Request fields that are present when set: `tool_identity` (string), `tool_wide` (true), `policy_session` (parent conversation id), `tool_label` (text to show), `once_only` (true), `peer_id` (triggering peer Core instance id), `peer_name` (peer display name), `peer_grantable` (true only when forced by peer provenance and not a hard once-only guard such as the process guard), `scope`, `reason`, `resolver`, `finished_at`. They are omitted when empty. `unattended` false is still present. When `auto` mode escalates a call to a `pending` card, `reason` holds the redline or auto-reviewer rationale until the request is decided (at which point `reason` reflects the final decision).
 - `tool` is the tool name. For an external agent it is `codex`, `grok`, `pi` or `claude`. `tool_identity` is then `agent:<agent>`, or `agent:<agent>:<operation>` when the grant covers one operation type; `tool_label` is the agent name, or that name, ` · `, and a short operation phrase. A plugin tool uses a `plugin:` identity. `tool_label` is otherwise a short label such as `exec_command · process guard` or `Computer use / ` plus the app name.
 - `resource` is the text to show for the target. For `write` and `edit` it is the absolute file path. Otherwise it is a description of the call, often the arguments as JSON text. `input` is the tool arguments as a JSON value. `cwd` is the working directory. `run_id` identifies the run that asked. `tool_call_id` identifies the call inside that run.
 - `resolver` is set when this route did not make the decision. It is `hook:` plus a handler id when a hook allowed that one call, `peer_grant:` plus a peer instance id when an active temporary peer allowance approved it, `panel:` plus a plugin id when a plugin panel did, `auto:rule` when `auto` mode's deterministic safe rules approved it, or `auto:classifier` when `auto` mode's reviewer model approved it; those approved records have `scope` `once`. It is `auto:classifier` on a `denied` record blocked by the reviewer model, or `policy:unattended` on a `denied` record that the unattended policy refused (including a once-only request or an `auto` escalation in an unattended run).
@@ -2262,11 +2265,12 @@ Effect: Replaces the global attended mode and the unattended policy. Grants and 
 Request:
 
 ```json
-{"mode": "ask", "unattended": "deny", "allow_quick_bypass": true, "auto_reviewer_model": ""}
+{"mode": "ask", "unattended": "deny", "subagent_policy": "auto", "allow_quick_bypass": true, "auto_reviewer_model": ""}
 ```
 
 - `mode` (string, required) is `ask`, `edit`, `auto` or `allow`.
 - `unattended` (string, required) is `deny`, `wait`, `auto` or `allow`.
+- `subagent_policy` (string, optional) is `auto` (default), `allow`, or `follow_parent`. When omitted, the stored value is preserved. Invalid values are refused with `409` `invalid approval mode`. Changing `subagent_policy` expires waiting requests like `mode` and `unattended`.
 - `allow_quick_bypass` (boolean, optional): when omitted, the stored value is preserved (default `true`). Changing `allow_quick_bypass` alone saves without expiring waiting requests.
 - `auto_reviewer_model` (string, optional): `provider_id/model` for `auto` mode's gray-zone classifier, or `""` to use the conversation's own model at its lowest effort. When omitted, the stored value is preserved. Changing `auto_reviewer_model` alone saves without expiring waiting requests.
 - `mode` and `unattended` are replaced together. Omitting either one, or any other value, is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.
@@ -8862,7 +8866,7 @@ Events: none.
 
 Paired mobile devices can register an Apple Push Notification service (APNs) device token with Core so remote notifications arrive when the app is in the background or closed. Core forwards notifications through the Gyres relay whenever Core has a relay credential (even if the relay tunnel switch itself is off).
 
-Push payloads follow a strict zero-content privacy contract: Core never sends conversation titles, chat text, prompts, file paths, or tool inputs to Apple. Payloads contain only localization keys (`title-loc-key` and `loc-key`), sound, badge count, interruption level, `thread-id`, and routing metadata (`core_id`, `session_id`, `kind`, `ref_id`).
+Push payloads follow a strict zero-content privacy contract: Core never sends conversation titles, chat text, prompts, file paths, or tool inputs to Apple. Payloads contain only localization keys (`title-loc-key` and `loc-key`), sound, optional badge count, interruption level, `thread-id`, and routing metadata (`core_id`, `session_id`, `kind`, `ref_id`).
 
 JSON responses are `application/json`. Every response from these routes sends `Cache-Control: no-store`.
 
@@ -8880,6 +8884,7 @@ Request:
   "platform": "ios",
   "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "sandbox": false,
+  "badge_enabled": true,
   "categories": {
     "approval": true,
     "question": true,
@@ -8892,6 +8897,7 @@ Request:
 - `platform` (string, optional, default `"ios"`): currently only `"ios"` is supported.
 - `token` (string, required): 64–200 hexadecimal characters representing the APNs device token.
 - `sandbox` (boolean, optional, default `false`): `true` for APNs sandbox builds, `false` for production.
+- `badge_enabled` (boolean, optional, default `true`): when `true`, APNs payloads include `aps.badge` with the calling user's attention count on this Core; when `false`, `aps.badge` is omitted so alerts still deliver without changing the app icon badge (useful when one device is paired with multiple Cores).
 - `categories` (object, optional): per-category opt-in flags (`approval`, `question`, `run_completed`, `run_failed`). Omitted object or omitted flags default to `true`.
 
 Response: `200`
@@ -8901,6 +8907,7 @@ Response: `200`
   "device_id": "device-uuid",
   "platform": "ios",
   "sandbox": false,
+  "badge_enabled": true,
   "categories": {
     "approval": true,
     "question": true,
@@ -9674,6 +9681,7 @@ Response: `200`
       "call_id": "call_1",
       "delivered": false,
       "cwd": "/work/parser",
+      "preset": "worker",
       "state": "running",
       "reason": ""
     }
@@ -9688,6 +9696,7 @@ Response: `200`
 - `outcome` is present once delivered, and is the recorded result state (`completed`, `failed`, `cancelled`, or another task state).
 - `cwd` is present only when the child's working directory differs from the parent's.
 - `executor` is present when the child runs on an external agent (`codex`, `grok`, `pi`, `claude`, `cursor` or `dsh`).
+- `preset` is the built-in subagent role preset (`research`, `worker`, or `review`) when recorded on the child task. Absent on children created by older Cores. When `subagent` spawns a child, it may also pass optional `context` (`none`, `summary`, or `fork`) to prepend a bounded parent user/assistant text digest or excerpt to the child's initial prompt.
 - `state` while the child runs is `running`, `pausing`, `paused` or `waiting_children`; while its task is pending, the child conversation's [run state](#get-v1sessionsidrun-state) (`interrupted`, `paused`, `blocked`), with `reason_code`; otherwise the task state (`completed`, `failed`, `cancelled`). A child whose start was never recorded is `failed` with `reason` `子任务启动记录不完整`. After delivery, `state` is `outcome`, or `completed` when no outcome was stored, and `reason` may be `已交付；后续执行见子会话`.
 - `reason` is present when the task has one.
 - `result` is present once the child has finished and is not still running. It is the child's assistant text, cut at 16000 characters with a trailing `\n[Result truncated; use session_search with child session ID for full history.]`, plus the task error when there is one. After delivery it is the summary stored at delivery.
@@ -9697,6 +9706,70 @@ Errors:
 
 - `404` session not found
 - `500` a child's result could not be read
+
+Events: none.
+
+### GET /v1/subagent-settings
+
+Auth: any key
+Effect: Reads Core-wide subagent orchestration settings, including the main-chat orchestration mode and optional per-preset model overrides.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "orchestration_mode": "balanced",
+  "orchestration_first": true,
+  "preset_models": {
+    "research": "",
+    "worker": "",
+    "review": ""
+  }
+}
+```
+
+- `orchestration_mode` controls how attended ordinary and Project main chats balance direct tool execution against subagent delegation (`"balanced"` by default, `"strict"`, or `"direct"`). Bot conversations, subagents, goal runs, and unattended runs are unaffected.
+  - `"balanced"` (default): main chats keep all tools (heavy tools remain deferred behind `tool_search`) with context-hygiene guidance to handle 1–2 quick, low-noise steps inline and delegate broad research, multi-file edits, noisy builds/scripts, parallel background browsing, and reviews to `subagent`.
+  - `"strict"`: main chats strip `write`, `edit`, `exec_command`, `run_code`, `skill_manage`, `computer_use`, and non-read-only non-browser MCP tools while keeping light inspection, planning, memory, display, interactive managed browser (`browser_*` and `browser_request_login`, respecting `browser` `tools_off`), plugin, read-only MCP, `skill_install`, and `subagent`.
+  - `"direct"`: main chats keep all tools and handle tasks directly by default, spawning `subagent` only when explicitly requested or when parallel fan-out is clearly beneficial.
+- `orchestration_first` is a backward-compatible boolean projection of `orchestration_mode` (`true` for `"balanced"` and `"strict"`, `false` for `"direct"`).
+- `preset_models` always contains keys `research`, `worker`, and `review`. An empty string means the preset inherits the parent conversation's model; a non-empty value is `<provider_id>/<model>` (or an enabled external agent model on `worker`). If a saved preset model later becomes unavailable or disallowed for the parent turn, subagent spawn falls back to the parent conversation's model.
+
+Errors: none.
+
+Events: none.
+
+### PUT /v1/subagent-settings
+
+Auth: admin
+Effect: Updates Core-wide subagent orchestration settings atomically. Omitted top-level fields and omitted keys inside `preset_models` keep their existing values; setting a preset value to `""` clears that override so it follows the parent conversation.
+
+Request:
+
+```json
+{
+  "orchestration_mode": "balanced",
+  "preset_models": {
+    "research": "openai/gpt-5-mini",
+    "worker": "",
+    "review": "anthropic/claude-sonnet-4"
+  }
+}
+```
+
+- `orchestration_mode` (optional string): `"balanced"`, `"strict"`, or `"direct"`. Takes precedence when changed alongside `orchestration_first`.
+- `orchestration_first` (optional legacy boolean): when `orchestration_mode` is omitted (or echoed unchanged by an older client while flipping `orchestration_first`), `false` sets `"direct"` and `true` sets `"balanced"`.
+- `preset_models` (optional object): valid keys are `research`, `worker`, and `review`. Each non-empty value must name an available `<provider_id>/<model>`. Read-only presets (`research` and `review`) reject external-agent models.
+
+Response: `200` — the resolved settings object in the same shape as `GET /v1/subagent-settings`.
+
+Errors:
+
+- `400` invalid JSON, unknown field, invalid `orchestration_mode`, unknown preset key, external agent configured on a read-only preset, or unknown/unavailable model
+- `403` administrator key required
+- `500` settings could not be saved
 
 Events: none.
 
@@ -12322,7 +12395,7 @@ Events: none.
 ### GET /v1/sessions/{id}/artifacts
 
 Auth: any key
-Effect: Returns the files `show_artifact` showed beside the conversation ([Artifacts](../../docs/artifacts.md)), oldest first. The last one is `current`. A lane handle reads its main conversation's list.
+Effect: Returns the files `stage_artifact` (or legacy `show_artifact`) staged beside the conversation ([Artifacts](../../docs/artifacts.md)), oldest first. The last one is `current`. A lane handle reads its main conversation's list.
 
 Path: `id` session id or lane handle.
 
@@ -12472,6 +12545,254 @@ Errors:
 - `500` the recap could not be saved
 
 Events: `session.recap`
+
+### GET /v1/sessions/{id}/browser
+
+Auth: any key
+Effect: Reports whether this conversation has an active managed browser session, its current control mode, any pending login handoff, any active assistant browser action, and an aggregated `tabs` list of all active managed browser slots in this conversation's family (the conversation itself plus any active child subagent browser sessions when `id` is a root conversation). When active, mints a short-lived capability WebSocket URL for streaming and interacting with each active tab. Never spawns a browser. Grants live in memory only: one hour, extended on each connection, at most 4096 (oldest evicted), revoked when the browser closes, and dropped when Core restarts. Sends `Cache-Control: no-store`.
+
+Path: `id` session id or lane handle.
+
+Request: no body.
+
+Response: `200`
+
+When no browser is active for this conversation (top-level `active` remains `false` even when child subagent browsers are listed in `tabs`):
+
+```json
+{
+  "active": false,
+  "mode": "idle",
+  "tabs": []
+}
+```
+
+When a browser is active:
+
+```json
+{
+  "active": true,
+  "mode": "waiting_login",
+  "current_url": "https://example.com/login",
+  "ws_url": "/v1/browser-stream/0123456789abcdef0123456789abcdef",
+  "expires_at": "2026-10-14T13:00:00Z",
+  "handoff": {
+    "id": "0123456789abcdef0123456789abcdef",
+    "reason": "Sign in to your account and complete two-factor verification.",
+    "url": "https://example.com/login",
+    "initial_url": "https://example.com/login",
+    "requested_at": "2026-10-14T12:00:00Z"
+  },
+  "tabs": [
+    {
+      "session_id": "2026-10-14T12-00-00_00000000-0000-0000-0000-000000000000",
+      "is_self": true,
+      "is_child": false,
+      "label": "Main",
+      "active": true,
+      "current_url": "https://example.com/login",
+      "ws_url": "/v1/browser-stream/0123456789abcdef0123456789abcdef",
+      "expires_at": "2026-10-14T13:00:00Z",
+      "mode": "waiting_login",
+      "handoff": {
+        "id": "0123456789abcdef0123456789abcdef",
+        "reason": "Sign in to your account and complete two-factor verification.",
+        "url": "https://example.com/login",
+        "initial_url": "https://example.com/login",
+        "requested_at": "2026-10-14T12:00:00Z"
+      }
+    }
+  ]
+}
+```
+
+- `mode` is `idle` (inactive, or active after a turn finished), `bot` (operated by the assistant; client pointer/keyboard/touch frames are dropped over the stream), `human` (manual control; idle reclamation and slot eviction are paused), or `waiting_login` (paused for a human sign-in or verification handoff; idle reclamation and slot eviction are paused).
+- `current_url` is the latest observed page URL when known (omitted when empty). While `mode` is `waiting_login`, Core periodically observes URL changes and publishes `session.browser` only when the URL changes.
+- `active_action` is present only while `mode` is `bot` and a browser tool call is currently executing (e.g. `open`, `click`, `fill`, `snapshot`, `read`, `scroll`, `press`, `screenshot`, `get_url`).
+- `ws_url` is a Core-relative path for a WebSocket upgrade. The token is 32 lowercase hexadecimal characters.
+- `expires_at` is one hour after this call, UTC.
+- `handoff` is present only while `mode` is `waiting_login` (`url` is the requested URL when supplied; `initial_url` is the page URL captured when `waiting_login` began after any requested navigation; both are omitted when empty).
+- `tabs` lists every active browser slot in this conversation's family (always an array; empty when none are active). Each entry carries `session_id`, `is_self`, `is_child`, `label` (`"Main"` for the root conversation, or the subagent's task name/title for a child), `active`, `mode`, `ws_url`, `expires_at`, and optional `current_url`, `handoff`, and `active_action`. Completed subagents' active browsers remain listed as `mode: "idle"` until closed by the user or reclaimed after the idle timeout. Control requests for a child tab target `POST /v1/sessions/{tab.session_id}/browser/control`.
+
+Errors:
+
+- `404` session not found
+- `500` the token could not be generated
+
+Events: `session.browser` is sent when the conversation's managed browser (or a child subagent's managed browser) opens, navigates, changes control mode, active action, or login handoff state, closes, or is reaped.
+
+### POST /v1/sessions/{id}/browser/control
+
+Auth: any key
+Effect: Controls the conversation's managed browser: starts it manually in `human` mode, navigates or reloads while not under assistant control, switches between `bot` and `human` control, resolves or cancels a pending login handoff, or closes the browser. Persists browser login storage state on hand-back, continue, manual navigation, and close. Sends `Cache-Control: no-store`.
+
+Path: `id` session id or lane handle.
+
+Request: JSON object (at most 8192 bytes).
+
+```json
+{
+  "action": "open",
+  "url": "https://example.com"
+}
+```
+
+- `action` (string, required):
+  - `open`: starts the conversation's managed browser in `human` mode (with optional HTTP(S) `url`, or a blank page when omitted). Refused with `409` while `mode` is `bot`.
+  - `navigate`: navigates the active browser to the required HTTP(S) `url`. Refused with `409` when inactive or while `mode` is `bot`.
+  - `back`, `forward`, `reload`: navigates browser history or reloads the current page. Refused with `409` when inactive or while `mode` is `bot`.
+  - `take_over`: transitions an active browser from `bot` or `idle` to `human`, immediately allowing interactive stream input.
+  - `hand_back`: saves persistent storage state; resolves a pending login handoff when in `waiting_login`, otherwise returns from `human` to `bot` (if an assistant action is waiting) or `idle`.
+  - `continue`: resolves a pending login handoff (optional `handoff_id` must match when provided), persists storage state, and returns control to the assistant.
+  - `cancel`: cancels a pending login handoff (optional `handoff_id` must match when provided) and leaves the browser in `human` mode.
+  - `close`: saves persistent storage state, cancels any pending handoff, and closes the conversation's browser.
+- `url` (string, optional for `open`, required for `navigate`): must be an `http://` or `https://` URL.
+- `handoff_id` (string, optional for `continue` and `cancel`): when provided, must match the active pending handoff id.
+
+Response: `200`, the same object as `GET /v1/sessions/{id}/browser`.
+
+Errors:
+
+- `400` invalid json, unsupported action, or invalid non-HTTP(S) URL
+- `404` session not found
+- `409` browser is not active, browser is currently controlled by the assistant, or no matching login handoff is pending
+- `503` managed browser is unavailable or could not be prepared
+- `500` the browser operation failed
+
+Events: `session.browser` is sent when the browser opens, changes mode or handoff state, or closes.
+
+### GET /v1/browser-stream/{token}
+
+Auth: none
+Effect: Upgrades to a WebSocket proxying the live viewport stream and interactive mouse/keyboard input of the managed browser granted by `token`. No access key is required because browser WebSocket clients cannot attach an `Authorization` header; the 128-bit token in the path is the credential. Each connection extends the grant by one hour. While the session's control `mode` is `bot`, client `input_mouse`, `input_keyboard`, and `input_touch` frames are dropped by Core while `ack` and `config` messages continue flowing; interactive input is forwarded in `idle`, `human`, and `waiting_login`.
+
+Path: `token` the 32-character token from `GET /v1/sessions/{id}/browser`.
+
+Query:
+
+- `maxFps` (integer, optional): maximum frames per second forwarded to the upstream stream, clamped to `1` through `30` (default `15`). Ack pacing is always enabled.
+
+Request: WebSocket upgrade (`Upgrade: websocket`).
+
+Response: `101 Switching Protocols` bidirectional JSON WebSocket relay carrying upstream frames (`status`, `tabs`, `url`, `frame`, `console`) and client messages (`ack`, `config`, `input_mouse`, `input_keyboard`, `input_touch`). Closes cleanly when either side disconnects or the browser session ends.
+
+Errors:
+
+- `404` unknown or expired token, the conversation is gone, or the browser session is no longer active on the granted stream port. Plain text `404 page not found`, not the JSON envelope.
+- `502` `browser stream unavailable` when the local browser stream cannot be reached
+
+Events: none.
+
+### GET /v1/browser/cookie-sources
+
+Auth: admin (first user only)
+Effect: Lists browser profiles detected on Core's host that can be inspected for selective cookie import into the managed browser. Sends `Cache-Control: no-store`. Never returns filesystem paths or cookie values. Nothing is changed.
+
+Request: none.
+
+Response: `200`, JSON object.
+
+```json
+{
+  "sources": [
+    {
+      "id": "chrome-a1b2c3d4e5f6",
+      "browser": "chrome",
+      "profile": "Personal",
+      "label": "Chrome · Personal",
+      "supported": true,
+      "cookie_db_present": true
+    }
+  ]
+}
+```
+
+- `browser` is one of `chrome`, `edge`, `brave`, `firefox`, `safari`.
+- `supported` is `false` when the browser's cookie encryption cannot be decrypted on this host OS (for example Windows Chromium `app_bound_encryption` or Linux `chromium_unsupported_platform`), with `unsupported_reason` explaining why.
+- `needs_permission` is `true` when the OS blocks reading the cookie store (for example macOS Safari without Full Disk Access), accompanied by `permission_hint`.
+- `cookie_db_present` indicates whether a readable cookie database file was found for the profile.
+- `install` (optional) identifies packaged Linux Firefox installations (`snap`, `flatpak`).
+
+Errors:
+
+- `403` caller is not an administrator of the first user
+
+Events: none.
+
+### GET /v1/browser/cookie-sources/{source}/sites
+
+Auth: admin (first user only)
+Effect: Reads the domain inventory (domain name and cookie count) of one host browser source from an isolated temporary copy of its cookie store. Sends `Cache-Control: no-store`. Never decrypts or returns raw cookie values. Nothing is changed.
+
+Path: `source` a source `id` returned by `GET /v1/browser/cookie-sources`.
+
+Request: none.
+
+Response: `200`, JSON object.
+
+```json
+{
+  "sites": [
+    { "domain": "github.com", "count": 12 }
+  ]
+}
+```
+
+- `sites` is deduplicated by registrable domain and sorted lexicographically.
+
+Errors:
+
+- `400` invalid request or unsupported browser source (`app_bound_encryption`, `chromium_unsupported_platform`)
+- `403` caller is not an administrator of the first user, or host OS permission is required (`full_disk_access_required`)
+- `404` `source_not_found`
+- `500` `database_unreadable` or `malformed_binarycookies`
+
+Events: none.
+
+### POST /v1/browser/import-cookies
+
+Auth: admin (first user only)
+Effect: Reads and decrypts cookies strictly for the requested domains inside Core (never returning raw cookie values over HTTP or logging them), merges them atomically into the managed browser's persistent storage state (`0600`) without wiping existing logins or origin storage, and reloads storage state into the active `session_id` browser when it is running and not in `bot` mode. Sends `Cache-Control: no-store`.
+
+Request: JSON object (at most 65536 bytes).
+
+```json
+{
+  "source": "chrome-a1b2c3d4e5f6",
+  "domains": ["github.com", "linear.app"],
+  "session_id": "20261014-120000-abcd1234"
+}
+```
+
+- `source` (string, required): source `id` from `GET /v1/browser/cookie-sources`.
+- `domains` (array of strings, required, non-empty): registrable domains or hosts whose cookies should be imported.
+- `session_id` (string, optional): active conversation id whose running managed browser should reload the updated storage state (skipped when inactive or in `bot` mode).
+
+Response: `200`, JSON object.
+
+```json
+{
+  "imported": 12,
+  "skipped": 2,
+  "failed": 0,
+  "reloaded": true
+}
+```
+
+- `imported`: number of cookies merged into persistent browser storage state.
+- `skipped`: number of matching cookies skipped (expired or empty name).
+- `failed`: number of matching cookies that failed decryption.
+- `reloaded`: `true` when storage state was reloaded into the running `session_id` browser.
+
+Errors:
+
+- `400` invalid request or unsupported source (`app_bound_encryption`, `chromium_unsupported_platform`)
+- `403` caller is not an administrator of the first user, `full_disk_access_required`, or `keychain_denied`
+- `404` `source_not_found` or `session not found` (when `session_id` is invalid or missing)
+- `503` managed browser is unavailable
+- `500` `keychain_failed`, `database_unreadable`, `malformed_binarycookies`, or persistence failure
+
+Events: none.
 
 
 <!-- file: http/storage.md -->
@@ -13476,7 +13797,15 @@ Response: `200`
     "open_files": 40,
     "open_files_limit": 10240
   },
-  "system": { "load1": 1.2, "load5": 0.9, "load15": 0.7 },
+  "system": {
+    "load1": 1.2,
+    "load5": 0.9,
+    "load15": 0.7,
+    "cpu_percent": 18.4,
+    "memory_total_bytes": 17179869184,
+    "memory_used_bytes": 10737418240,
+    "memory_available_bytes": 6442450944
+  },
   "active": { "conversations": 1, "subagents": 0, "scheduled": 0 },
   "space": {
     "data": { "free_bytes": 100000000000, "total_bytes": 500000000000, "level": "ok" },
@@ -13497,7 +13826,7 @@ Response: `200`
 - `moves` is true for `conversations`, `workspaces`, `tasks`, `bot` and `code`: those follow the data location. Every other id stays with the home.
 - `process`, `system`, `active` and `space` are read on every call and cost no disk walk; a client may poll them every few seconds. A field the operating system cannot give is `null`, never `0`.
 - `process.rss_bytes` is this process's resident memory (Linux `/proc/self/statm`, macOS one `ps` call; `null` on Windows). `cpu_percent` is this process's CPU time (user plus system, `getrusage`) over the wall time since the previous call, where 100 is one full core; `null` on the first call after start and on Windows. `num_gc` and `last_gc_at` are the Go garbage collector's count and last run (`null` before the first). `open_files` counts this process's descriptors (`/proc/self/fd` on Linux, `/dev/fd` on macOS) and `open_files_limit` is the soft `RLIMIT_NOFILE`; both `null` on Windows.
-- `system.load1`, `load5`, `load15` are the host load averages (Linux `/proc/loadavg`, macOS `vm.loadavg`); `null` on Windows.
+- `system.load1`, `load5`, `load15` are the host load averages (Linux `/proc/loadavg`, macOS `vm.loadavg`); `null` on Windows. `system.cpu_percent` is overall host CPU utilization across all logical CPUs since the previous call, on a `0`–`100` scale (unlike `process.cpu_percent`, where `100` is one core); `null` on the first call after start, when no CPU ticks elapsed since the previous call, or when the operating system does not report host CPU ticks (such as Windows). `system.memory_total_bytes`, `memory_used_bytes` and `memory_available_bytes` are the host's physical memory totals in bytes (`used` plus `available` equals `total`; Linux reads `/proc/meminfo`, macOS reads `hw.memsize` and Mach VM statistics matching Activity Monitor's Memory Used); `null` when unavailable on the operating system.
 - `active` splits `active_runs`: `subagents` are runs of subagent conversations, `scheduled` runs started by a schedule, `conversations` every other run (including Bot and external-agent runs). The three add up to `active_runs`.
 - `space` is the object `GET /v1/storage` returns under `space` (free and total bytes of the data and home volumes, each with its `level` `ok`, `low` or `critical` by the same rule, see docs/storage.md). It is rechecked at most every 30 seconds (bounded by 2 seconds) and is `null` until a check has succeeded. Any key sees it.
 
@@ -15031,7 +15360,7 @@ Sent once when the stream opens, before any other frame.
   "version": "1.4.0",
   "instance_id": "0123456789abcdef0123456789abcdef",
   "storage_space": { "data": "ok", "home": "low" },
-  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "project_list.changed", "skills.changed", "triggers.changed"]
+  "publishes": ["session.task", "bot.changed", "session.agent_usage", "agents.account_usage", "providers.quota", "tls.changed", "session.wake", "peers.changed", "session.artifacts", "session.browser", "project_list.changed", "skills.changed", "triggers.changed"]
 }
 ```
 
@@ -15298,7 +15627,7 @@ Refetch: `GET /v1/sessions/{id}/recap`.
 
 ### session.artifacts
 
-`show_artifact` recorded a file in the conversation's artifacts, or an artifact's [versions](../docs/artifacts.md#versions) changed (a snapshot before an agent write, a restore). When the call ran in a side lane it is sent for the lane handle and again for the main conversation. Optional: listed in `ready.publishes`.
+`stage_artifact` (or legacy `show_artifact`) recorded a file in the conversation's artifacts, or an artifact's [versions](../docs/artifacts.md#versions) changed (a snapshot before an agent write, a restore). When the call ran in a side lane it is sent for the lane handle and again for the main conversation. Optional: listed in `ready.publishes`.
 
 ```json
 {
@@ -15308,6 +15637,19 @@ Refetch: `GET /v1/sessions/{id}/recap`.
 ```
 
 Refetch: `GET /v1/sessions/{id}/artifacts` (and, for a shown artifact, its `artifacts/versions`).
+
+### session.browser
+
+The conversation's managed browser (or a child subagent's managed browser, fanned out to the parent conversation) opened, navigated, changed control mode (`idle` / `bot` / `human` / `waiting_login`), updated its active assistant action, started or resolved a login handoff, closed, or was reaped. Optional: listed in `ready.publishes`.
+
+```json
+{
+  "type": "session.browser",
+  "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789"
+}
+```
+
+Refetch: `GET /v1/sessions/{id}/browser`.
 
 ### project_list.changed
 

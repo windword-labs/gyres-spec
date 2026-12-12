@@ -2,7 +2,7 @@
 
 Paired mobile devices can register an Apple Push Notification service (APNs) device token with Core so remote notifications arrive when the app is in the background or closed. Core forwards notifications through the Gyres relay whenever Core has a relay credential (even if the relay tunnel switch itself is off).
 
-Push payloads follow a strict zero-content privacy contract: Core never sends conversation titles, chat text, prompts, file paths, or tool inputs to Apple. Payloads contain only localization keys (`title-loc-key` and `loc-key`), sound, badge count, interruption level, `thread-id`, and routing metadata (`core_id`, `session_id`, `kind`, `ref_id`).
+Push payloads follow a strict zero-content privacy contract: Core never sends conversation titles, chat text, prompts, file paths, or tool inputs to Apple. Payloads contain only localization keys (`title-loc-key` and `loc-key`), sound, optional badge count, interruption level, `thread-id`, and routing metadata (`core_id`, `session_id`, `kind`, `ref_id`).
 
 JSON responses are `application/json`. Every response from these routes sends `Cache-Control: no-store`.
 
@@ -20,6 +20,7 @@ Request:
   "platform": "ios",
   "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "sandbox": false,
+  "badge_enabled": true,
   "categories": {
     "approval": true,
     "question": true,
@@ -32,6 +33,7 @@ Request:
 - `platform` (string, optional, default `"ios"`): currently only `"ios"` is supported.
 - `token` (string, required): 64–200 hexadecimal characters representing the APNs device token.
 - `sandbox` (boolean, optional, default `false`): `true` for APNs sandbox builds, `false` for production.
+- `badge_enabled` (boolean, optional, default `true`): when `true`, APNs payloads include `aps.badge` with the calling user's attention count on this Core; when `false`, `aps.badge` is omitted so alerts still deliver without changing the app icon badge (useful when one device is paired with multiple Cores).
 - `categories` (object, optional): per-category opt-in flags (`approval`, `question`, `run_completed`, `run_failed`). Omitted object or omitted flags default to `true`.
 
 Response: `200`
@@ -41,6 +43,7 @@ Response: `200`
   "device_id": "device-uuid",
   "platform": "ios",
   "sandbox": false,
+  "badge_enabled": true,
   "categories": {
     "approval": true,
     "question": true,

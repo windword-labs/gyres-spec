@@ -269,7 +269,15 @@ Response: `200`
     "open_files": 40,
     "open_files_limit": 10240
   },
-  "system": { "load1": 1.2, "load5": 0.9, "load15": 0.7 },
+  "system": {
+    "load1": 1.2,
+    "load5": 0.9,
+    "load15": 0.7,
+    "cpu_percent": 18.4,
+    "memory_total_bytes": 17179869184,
+    "memory_used_bytes": 10737418240,
+    "memory_available_bytes": 6442450944
+  },
   "active": { "conversations": 1, "subagents": 0, "scheduled": 0 },
   "space": {
     "data": { "free_bytes": 100000000000, "total_bytes": 500000000000, "level": "ok" },
@@ -290,7 +298,7 @@ Response: `200`
 - `moves` is true for `conversations`, `workspaces`, `tasks`, `bot` and `code`: those follow the data location. Every other id stays with the home.
 - `process`, `system`, `active` and `space` are read on every call and cost no disk walk; a client may poll them every few seconds. A field the operating system cannot give is `null`, never `0`.
 - `process.rss_bytes` is this process's resident memory (Linux `/proc/self/statm`, macOS one `ps` call; `null` on Windows). `cpu_percent` is this process's CPU time (user plus system, `getrusage`) over the wall time since the previous call, where 100 is one full core; `null` on the first call after start and on Windows. `num_gc` and `last_gc_at` are the Go garbage collector's count and last run (`null` before the first). `open_files` counts this process's descriptors (`/proc/self/fd` on Linux, `/dev/fd` on macOS) and `open_files_limit` is the soft `RLIMIT_NOFILE`; both `null` on Windows.
-- `system.load1`, `load5`, `load15` are the host load averages (Linux `/proc/loadavg`, macOS `vm.loadavg`); `null` on Windows.
+- `system.load1`, `load5`, `load15` are the host load averages (Linux `/proc/loadavg`, macOS `vm.loadavg`); `null` on Windows. `system.cpu_percent` is overall host CPU utilization across all logical CPUs since the previous call, on a `0`–`100` scale (unlike `process.cpu_percent`, where `100` is one core); `null` on the first call after start, when no CPU ticks elapsed since the previous call, or when the operating system does not report host CPU ticks (such as Windows). `system.memory_total_bytes`, `memory_used_bytes` and `memory_available_bytes` are the host's physical memory totals in bytes (`used` plus `available` equals `total`; Linux reads `/proc/meminfo`, macOS reads `hw.memsize` and Mach VM statistics matching Activity Monitor's Memory Used); `null` when unavailable on the operating system.
 - `active` splits `active_runs`: `subagents` are runs of subagent conversations, `scheduled` runs started by a schedule, `conversations` every other run (including Bot and external-agent runs). The three add up to `active_runs`.
 - `space` is the object `GET /v1/storage` returns under `space` (free and total bytes of the data and home volumes, each with its `level` `ok`, `low` or `critical` by the same rule, see docs/storage.md). It is rechecked at most every 30 seconds (bounded by 2 seconds) and is `null` until a check has succeeded. Any key sees it.
 
