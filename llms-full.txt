@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v1.0.2. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v1.0.3. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -4853,6 +4853,98 @@ Errors: the same `{"error":"<message>"}` body, with no `failure` object.
 - `400` MCP not found
 - `400` a plugin's MCP server is removed with its plugin
 - `400` the built-in browser cannot be deleted; the message is `内置浏览器不可删除`
+- `503` MCP unavailable
+
+Events: none.
+
+### POST /v1/mcp/drafts
+
+Auth: any key
+Effect: Starts an ephemeral interactive OAuth authorization and initial connection for a new remote OAuth MCP server belonging to the calling user without persisting configuration, secrets, or OAuth tokens to disk. Only after browser authorization, token exchange, and initial tool discovery succeed does Core commit the server and its credentials atomically.
+
+Request: the same `{ "config", "secrets"? }` JSON object as `PUT /v1/mcp` (at most 1 MiB). `config.id` and `config.revision` must be empty, `config.kind` must be `remote`, and `config.oauth` must be `true`.
+
+Response: `200`
+
+```json
+{
+  "id": "0123456789abcdef0123456789abcdef",
+  "state": "queued"
+}
+```
+
+- `id` is the ephemeral draft identifier used for polling, manual callback completion, and cancellation.
+- `state` progresses through `queued`, `connecting`, `authorization_required`, `connecting` (after callback), and finally `connected` or `error`.
+- `auth_url` is present while `state` is `authorization_required`.
+- `error` is present when `state` is `error`; nothing is persisted on failure.
+- `server_id` and `server` (a `GET /v1/mcp` server object) are present once `state` reaches `connected`.
+
+Errors: the same `{"error":"<message>"}` body, with no `failure` object.
+
+- `400` invalid MCP configuration
+- `400` OAuth draft is only for new MCP servers
+- `400` OAuth draft requires a remote OAuth MCP server
+- `400` too many pending MCP authorizations
+- `400` any `PUT /v1/mcp` validation error for remote OAuth config or headers
+- `403` only the first user can configure local or built-in MCP servers
+- `503` MCP unavailable
+
+Events: none.
+
+### GET /v1/mcp/drafts/{draft}
+
+Auth: any key
+Effect: Returns the current status of an ephemeral MCP authorization draft created by the calling user. Nothing is changed.
+
+Path: `draft` the draft id from `POST /v1/mcp/drafts`.
+
+Request: no body.
+
+Response: `200` the `POST /v1/mcp/drafts` draft object.
+
+Errors:
+
+- `404` MCP authorization draft not found
+- `503` MCP unavailable
+
+Events: none.
+
+### POST /v1/mcp/drafts/{draft}/callback
+
+Auth: any key
+Effect: Delivers a manual OAuth redirect URL to a pending authorization draft when the browser cannot reach Core's direct callback endpoint.
+
+Path: `draft` the draft id from `POST /v1/mcp/drafts`.
+
+Request: `{ "url": "http://127.0.0.1:15100/mcp/oauth/callback?code=example&state=example" }` (at most 16 KiB).
+
+Response: `200` the updated draft object.
+
+Errors:
+
+- `400` invalid callback
+- `400` invalid callback URL
+- `400` OAuth authorization was declined
+- `400` missing authorization code
+- `400` callback already received
+- `400` no matching authorization request; start authorization again
+- `503` MCP unavailable
+
+Events: none.
+
+### DELETE /v1/mcp/drafts/{draft}
+
+Auth: any key
+Effect: Cancels and removes an uncommitted MCP authorization draft for the calling user. No server configuration or credentials are written. Cancelling an already-finished or unknown draft succeeds without removing a committed server.
+
+Path: `draft` the draft id from `POST /v1/mcp/drafts`.
+
+Request: no body.
+
+Response: `200` `{ "ok": true }`.
+
+Errors:
+
 - `503` MCP unavailable
 
 Events: none.
