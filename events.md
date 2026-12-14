@@ -195,7 +195,7 @@ Refetch: `GET /v1/triggers`.
 
 ### chat_defaults.changed
 
-The Settings default model changed (provider settings, the chat-defaults update, or a config write) and the new default is not the previous one.
+The Settings default model or `question_auto_select` preference changed (provider settings, the chat-defaults update, or a config write) and the new value differs from the previous one.
 
 ```json
 { "type": "chat_defaults.changed" }
@@ -765,7 +765,7 @@ Refetch: `GET /v1/approvals` for the list. The card in the run can be updated fr
 
 ### user_question
 
-The run is waiting for the owner. The native tool asks 1 to 3 questions, each with 2 or 3 options, and waits until `deadline` (60 seconds unless a longer wait was started). An external agent uses the same event.
+The run is waiting for the owner. The native tool asks 1 to 3 questions, each with 2 or 3 options. When auto-select is active, it waits until `deadline` (60 seconds unless a longer wait was started) and then selects each question's first option. When `question_auto_select` is `false` on an interactive foreground turn, `deadline` is omitted and the run waits until answered or cancelled. An external agent uses the same event.
 
 ```json
 {
@@ -793,7 +793,7 @@ The run is waiting for the owner. The native tool asks 1 to 3 questions, each wi
 
 - `id` is the batch id (a UUID), the same as `question_id` on `session.question`.
 - `questions[].id` is the id answers are keyed by.
-- `created` and `deadline` are UTC timestamps.
+- `created` is a UTC timestamp. `deadline` (optional, UTC timestamp) is omitted when the batch waits indefinitely without auto-selection.
 
 - The same batch is sent again with a later `deadline` when the owner's typing holds it (`POST /v1/sessions/{id}/user-questions/{qid}/activity`); replace the shown batch by `id`.
 

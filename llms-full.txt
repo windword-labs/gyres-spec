@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v1.0.4. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v1.1.0. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -202,9 +202,9 @@ curl -sS -H "Authorization: Bearer $GYRES_KEY" \
   http://127.0.0.1:15100/v1/sessions/2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789/user-questions
 ```
 
-`200` is `{"questions":[...]}`. Each batch has `id` (a UUID), `tool_call_id`, `questions` (1 to 3), `created`, and `deadline`. Each question has `id`, `header`, `question`, and `options` (2 or 3 of `label` and `description`). Use `deadline`. It is 60 seconds after `created`, unless a longer wait was started. After it, the turn continues with the first option of each question and the batch disappears.
+`200` is `{"questions":[...]}`. Each batch has `id` (a UUID), `tool_call_id`, `questions` (1 to 3), `created`, and an optional `deadline`. Each question has `id`, `header`, `question`, and `options` (2 or 3 of `label` and `description`). When `deadline` is present, it is 60 seconds after `created` (unless a longer wait was started), and after it passes the turn continues with the first option of each question and the batch disappears. When `question_auto_select` is `false` on an interactive foreground turn, `deadline` is omitted and the turn waits until answered or cancelled.
 
-Answer every question in the batch before the deadline. The value does not have to be one of the option labels.
+Answer every question in the batch (before `deadline`, when present). The value does not have to be one of the option labels.
 
 ```bash
 curl -sS -X POST \
@@ -5895,7 +5895,7 @@ External agents use the provider ids `local-codex`, `local-grok`, `local-pi`, `l
 ### GET /v1/chat-defaults
 
 Auth: any key
-Effect: Returns the Settings default model, and the model a new conversation would use when that default is missing.
+Effect: Returns the Settings default model, the model a new conversation would use when that default is missing, and the host-wide `question_auto_select` preference.
 
 Request: no body.
 
@@ -5914,12 +5914,14 @@ Response: `200`
     "model": "demo-model",
     "reasoning_effort": "",
     "speed": ""
-  }
+  },
+  "question_auto_select": true
 }
 ```
 
 - `defaults` is the Settings default: the selected provider, or else the first enabled provider that has an active model, and that provider's first active model, along with the saved `reasoning_effort` when supported by that model (otherwise `""`). It is JSON `null` when no enabled provider has an active model. `speed` is always `""`.
 - `effective` is the same object when `defaults` is set. When `defaults` is null, it is the first provider row of `GET /v1/models`, with empty `reasoning_effort` and `speed`. When that list has no provider row, `provider_id` is empty and `model` is the configured connection's model, or `""`.
+- `question_auto_select` (boolean, default `true`): when `true`, unanswered user questions automatically select the first option after 60 seconds. When `false`, interactive foreground turns wait without a deadline until answered or cancelled, while unattended runs, subagents, chat channels, and autonomous goals still keep the 60-second automatic fallback.
 
 Errors:
 
@@ -6449,20 +6451,28 @@ Events: none.
 ### PUT /v1/chat-defaults
 
 Auth: admin
-Effect: Sets the Settings default to one active model of an enabled provider. That provider becomes the selected provider, and the model becomes its first active model. Other providers are unchanged. Returns the same object as `GET /v1/chat-defaults`.
+Effect: Updates the Settings default model, the host-wide `question_auto_select` preference, or both. When a model is supplied, that provider becomes the selected provider and the model becomes its first active model; other providers are unchanged. Omitted parts keep their stored values. Returns the same object as `GET /v1/chat-defaults`.
 
 Request:
 
 ```json
-{ "provider_id": "acme", "model": "demo-model", "reasoning_effort": "", "speed": "" }
+{
+  "provider_id": "acme",
+  "model": "demo-model",
+  "reasoning_effort": "",
+  "speed": "",
+  "question_auto_select": true
+}
 ```
 
-- `provider_id` and `model` are required. The model must be an active model of an enabled provider. An external agent is refused.
-- `reasoning_effort` may be empty (model default) or any entry offered in that model's `reasoning_efforts`. `speed` must be empty. Unknown fields are ignored. The body is at most 4096 bytes.
+- Supply a model choice (`provider_id` and `model`), `question_auto_select`, or both. An empty object `{}` is rejected.
+- When any model field (`provider_id`, `model`, `reasoning_effort`, or `speed`) is present, `provider_id` and `model` are required, the model must be an active model of an enabled provider (external agents are refused), `reasoning_effort` may be empty (model default) or any entry offered in that model's `reasoning_efforts`, and `speed` must be empty.
+- `question_auto_select` (boolean, optional) updates the host-wide user-question auto-select preference without requiring a model choice.
+- Unknown fields are ignored. The body is at most 4096 bytes.
 
 Response: `200`
 
-The body is the `GET /v1/chat-defaults` object after the save. `defaults` and `effective` carry the saved provider, model, and `reasoning_effort`, with empty `speed`.
+The body is the `GET /v1/chat-defaults` object after the save. `defaults` and `effective` carry the saved provider, model, and `reasoning_effort`, with empty `speed`, alongside the current `question_auto_select` boolean.
 
 Errors:
 
@@ -6474,7 +6484,7 @@ Errors:
 - `400` speed currently requires an external agent model
 - `500` Core has no home directory, or the setting could not be saved
 
-Events: `chat_defaults.changed` when the default model changed; otherwise none.
+Events: `chat_defaults.changed` when the default model or `question_auto_select` changed; otherwise none.
 
 ### PUT /v1/context-default
 
@@ -9904,7 +9914,7 @@ Response: `200`
 - `id` is the batch id (a UUID). Pass it as `{qid}` when answering.
 - `session_id` is the conversation. `tool_call_id` is the tool call that asked.
 - `questions` holds 1 to 3 questions. Each `id` is unique in the batch. `header` and `question` are short text. `options` holds 2 or 3 objects with `label` and `description`. The first option is the one a timeout selects.
-- `created` and `deadline` are UTC. The deadline is 60 seconds after `created`. After it, the turn continues with the first option of each question and this batch disappears.
+- `created` is UTC. `deadline` (optional, UTC) is present when auto-select is active (normally 60 seconds after `created`, after which the turn continues with the first option of each question and this batch disappears). When `question_auto_select` is `false` on an interactive foreground turn, `deadline` is omitted and the turn waits until answered or cancelled.
 
 Errors:
 
@@ -10474,7 +10484,7 @@ Errors:
 ### POST /v1/sessions/{id}/user-questions/{qid}/answer
 
 Auth: any key
-Effect: Answers one waiting question batch. The live turn continues with these answers. Answer before `deadline`. After the timeout, or after another client answers, the batch is gone. The value does not have to be one of the option labels. Every question in the batch needs an answer.
+Effect: Answers one waiting question batch. The live turn continues with these answers. When `deadline` is present, answer before it passes. After a timeout, or after another client answers, the batch is gone. The value does not have to be one of the option labels. Every question in the batch needs an answer.
 
 Path: `id` conversation handle. `qid` the batch `id` from `GET …/user-questions`.
 
@@ -10508,7 +10518,7 @@ Events: none.
 ### POST /v1/sessions/{id}/user-questions/{qid}/activity
 
 Auth: any key
-Effect: Tells Core the owner is typing an answer (a free-text field, or the chat composer), so the batch is not auto-answered under them. The batch `deadline` moves to 30 seconds from now, never earlier than it was and never later than 10 minutes after `created` (or the batch's first deadline, if that is later). Clients send it while typing, at most every few seconds. Once the owner stops, the first options are taken when the deadline passes.
+Effect: Tells Core the owner is typing an answer (a free-text field, or the chat composer), so the batch is not auto-answered under them. When the batch has a `deadline`, it moves to 30 seconds from now, never earlier than it was and never later than 10 minutes after `created` (or the batch's first deadline, if that is later). Clients send it while typing, at most every few seconds. Once the owner stops, the first options are taken when the deadline passes. When the batch has no `deadline` (waiting indefinitely), the call succeeds as a no-op and omits `deadline` from the response.
 
 Path: `id` conversation handle. `qid` the batch `id` from `GET …/user-questions`.
 
@@ -10520,7 +10530,7 @@ Response: `200`
 {"deadline": "2026-10-14T12:01:30.000000000Z"}
 ```
 
-- `deadline` the batch's deadline after this report (UTC).
+- `deadline` (optional, UTC) the batch's deadline after this report; omitted when the batch has no deadline.
 
 Errors:
 
@@ -15585,7 +15595,7 @@ Refetch: `GET /v1/triggers`.
 
 ### chat_defaults.changed
 
-The Settings default model changed (provider settings, the chat-defaults update, or a config write) and the new default is not the previous one.
+The Settings default model or `question_auto_select` preference changed (provider settings, the chat-defaults update, or a config write) and the new value differs from the previous one.
 
 ```json
 { "type": "chat_defaults.changed" }
@@ -16155,7 +16165,7 @@ Refetch: `GET /v1/approvals` for the list. The card in the run can be updated fr
 
 ### user_question
 
-The run is waiting for the owner. The native tool asks 1 to 3 questions, each with 2 or 3 options, and waits until `deadline` (60 seconds unless a longer wait was started). An external agent uses the same event.
+The run is waiting for the owner. The native tool asks 1 to 3 questions, each with 2 or 3 options. When auto-select is active, it waits until `deadline` (60 seconds unless a longer wait was started) and then selects each question's first option. When `question_auto_select` is `false` on an interactive foreground turn, `deadline` is omitted and the run waits until answered or cancelled. An external agent uses the same event.
 
 ```json
 {
@@ -16183,7 +16193,7 @@ The run is waiting for the owner. The native tool asks 1 to 3 questions, each wi
 
 - `id` is the batch id (a UUID), the same as `question_id` on `session.question`.
 - `questions[].id` is the id answers are keyed by.
-- `created` and `deadline` are UTC timestamps.
+- `created` is a UTC timestamp. `deadline` (optional, UTC timestamp) is omitted when the batch waits indefinitely without auto-selection.
 
 - The same batch is sent again with a later `deadline` when the owner's typing holds it (`POST /v1/sessions/{id}/user-questions/{qid}/activity`); replace the shown batch by `id`.
 

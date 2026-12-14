@@ -696,7 +696,7 @@ Response: `200`
 - `id` is the batch id (a UUID). Pass it as `{qid}` when answering.
 - `session_id` is the conversation. `tool_call_id` is the tool call that asked.
 - `questions` holds 1 to 3 questions. Each `id` is unique in the batch. `header` and `question` are short text. `options` holds 2 or 3 objects with `label` and `description`. The first option is the one a timeout selects.
-- `created` and `deadline` are UTC. The deadline is 60 seconds after `created`. After it, the turn continues with the first option of each question and this batch disappears.
+- `created` is UTC. `deadline` (optional, UTC) is present when auto-select is active (normally 60 seconds after `created`, after which the turn continues with the first option of each question and this batch disappears). When `question_auto_select` is `false` on an interactive foreground turn, `deadline` is omitted and the turn waits until answered or cancelled.
 
 Errors:
 
@@ -1266,7 +1266,7 @@ Errors:
 ### POST /v1/sessions/{id}/user-questions/{qid}/answer
 
 Auth: any key
-Effect: Answers one waiting question batch. The live turn continues with these answers. Answer before `deadline`. After the timeout, or after another client answers, the batch is gone. The value does not have to be one of the option labels. Every question in the batch needs an answer.
+Effect: Answers one waiting question batch. The live turn continues with these answers. When `deadline` is present, answer before it passes. After a timeout, or after another client answers, the batch is gone. The value does not have to be one of the option labels. Every question in the batch needs an answer.
 
 Path: `id` conversation handle. `qid` the batch `id` from `GET …/user-questions`.
 
@@ -1300,7 +1300,7 @@ Events: none.
 ### POST /v1/sessions/{id}/user-questions/{qid}/activity
 
 Auth: any key
-Effect: Tells Core the owner is typing an answer (a free-text field, or the chat composer), so the batch is not auto-answered under them. The batch `deadline` moves to 30 seconds from now, never earlier than it was and never later than 10 minutes after `created` (or the batch's first deadline, if that is later). Clients send it while typing, at most every few seconds. Once the owner stops, the first options are taken when the deadline passes.
+Effect: Tells Core the owner is typing an answer (a free-text field, or the chat composer), so the batch is not auto-answered under them. When the batch has a `deadline`, it moves to 30 seconds from now, never earlier than it was and never later than 10 minutes after `created` (or the batch's first deadline, if that is later). Clients send it while typing, at most every few seconds. Once the owner stops, the first options are taken when the deadline passes. When the batch has no `deadline` (waiting indefinitely), the call succeeds as a no-op and omits `deadline` from the response.
 
 Path: `id` conversation handle. `qid` the batch `id` from `GET …/user-questions`.
 
@@ -1312,7 +1312,7 @@ Response: `200`
 {"deadline": "2026-10-14T12:01:30.000000000Z"}
 ```
 
-- `deadline` the batch's deadline after this report (UTC).
+- `deadline` (optional, UTC) the batch's deadline after this report; omitted when the batch has no deadline.
 
 Errors:
 

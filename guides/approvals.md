@@ -112,9 +112,9 @@ curl -sS -H "Authorization: Bearer $GYRES_KEY" \
   http://127.0.0.1:15100/v1/sessions/2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789/user-questions
 ```
 
-`200` is `{"questions":[...]}`. Each batch has `id` (a UUID), `tool_call_id`, `questions` (1 to 3), `created`, and `deadline`. Each question has `id`, `header`, `question`, and `options` (2 or 3 of `label` and `description`). Use `deadline`. It is 60 seconds after `created`, unless a longer wait was started. After it, the turn continues with the first option of each question and the batch disappears.
+`200` is `{"questions":[...]}`. Each batch has `id` (a UUID), `tool_call_id`, `questions` (1 to 3), `created`, and an optional `deadline`. Each question has `id`, `header`, `question`, and `options` (2 or 3 of `label` and `description`). When `deadline` is present, it is 60 seconds after `created` (unless a longer wait was started), and after it passes the turn continues with the first option of each question and the batch disappears. When `question_auto_select` is `false` on an interactive foreground turn, `deadline` is omitted and the turn waits until answered or cancelled.
 
-Answer every question in the batch before the deadline. The value does not have to be one of the option labels.
+Answer every question in the batch (before `deadline`, when present). The value does not have to be one of the option labels.
 
 ```bash
 curl -sS -X POST \

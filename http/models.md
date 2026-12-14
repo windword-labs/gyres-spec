@@ -17,7 +17,7 @@ External agents use the provider ids `local-codex`, `local-grok`, `local-pi`, `l
 ### GET /v1/chat-defaults
 
 Auth: any key
-Effect: Returns the Settings default model, and the model a new conversation would use when that default is missing.
+Effect: Returns the Settings default model, the model a new conversation would use when that default is missing, and the host-wide `question_auto_select` preference.
 
 Request: no body.
 
@@ -36,12 +36,14 @@ Response: `200`
     "model": "demo-model",
     "reasoning_effort": "",
     "speed": ""
-  }
+  },
+  "question_auto_select": true
 }
 ```
 
 - `defaults` is the Settings default: the selected provider, or else the first enabled provider that has an active model, and that provider's first active model, along with the saved `reasoning_effort` when supported by that model (otherwise `""`). It is JSON `null` when no enabled provider has an active model. `speed` is always `""`.
 - `effective` is the same object when `defaults` is set. When `defaults` is null, it is the first provider row of `GET /v1/models`, with empty `reasoning_effort` and `speed`. When that list has no provider row, `provider_id` is empty and `model` is the configured connection's model, or `""`.
+- `question_auto_select` (boolean, default `true`): when `true`, unanswered user questions automatically select the first option after 60 seconds. When `false`, interactive foreground turns wait without a deadline until answered or cancelled, while unattended runs, subagents, chat channels, and autonomous goals still keep the 60-second automatic fallback.
 
 Errors:
 
@@ -571,20 +573,28 @@ Events: none.
 ### PUT /v1/chat-defaults
 
 Auth: admin
-Effect: Sets the Settings default to one active model of an enabled provider. That provider becomes the selected provider, and the model becomes its first active model. Other providers are unchanged. Returns the same object as `GET /v1/chat-defaults`.
+Effect: Updates the Settings default model, the host-wide `question_auto_select` preference, or both. When a model is supplied, that provider becomes the selected provider and the model becomes its first active model; other providers are unchanged. Omitted parts keep their stored values. Returns the same object as `GET /v1/chat-defaults`.
 
 Request:
 
 ```json
-{ "provider_id": "acme", "model": "demo-model", "reasoning_effort": "", "speed": "" }
+{
+  "provider_id": "acme",
+  "model": "demo-model",
+  "reasoning_effort": "",
+  "speed": "",
+  "question_auto_select": true
+}
 ```
 
-- `provider_id` and `model` are required. The model must be an active model of an enabled provider. An external agent is refused.
-- `reasoning_effort` may be empty (model default) or any entry offered in that model's `reasoning_efforts`. `speed` must be empty. Unknown fields are ignored. The body is at most 4096 bytes.
+- Supply a model choice (`provider_id` and `model`), `question_auto_select`, or both. An empty object `{}` is rejected.
+- When any model field (`provider_id`, `model`, `reasoning_effort`, or `speed`) is present, `provider_id` and `model` are required, the model must be an active model of an enabled provider (external agents are refused), `reasoning_effort` may be empty (model default) or any entry offered in that model's `reasoning_efforts`, and `speed` must be empty.
+- `question_auto_select` (boolean, optional) updates the host-wide user-question auto-select preference without requiring a model choice.
+- Unknown fields are ignored. The body is at most 4096 bytes.
 
 Response: `200`
 
-The body is the `GET /v1/chat-defaults` object after the save. `defaults` and `effective` carry the saved provider, model, and `reasoning_effort`, with empty `speed`.
+The body is the `GET /v1/chat-defaults` object after the save. `defaults` and `effective` carry the saved provider, model, and `reasoning_effort`, with empty `speed`, alongside the current `question_auto_select` boolean.
 
 Errors:
 
@@ -596,7 +606,7 @@ Errors:
 - `400` speed currently requires an external agent model
 - `500` Core has no home directory, or the setting could not be saved
 
-Events: `chat_defaults.changed` when the default model changed; otherwise none.
+Events: `chat_defaults.changed` when the default model or `question_auto_select` changed; otherwise none.
 
 ### PUT /v1/context-default
 
