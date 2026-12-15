@@ -71,12 +71,14 @@ Effect: Asks the account center to email a sign-in code.
 Request:
 
 ```json
-{ "email": "owner@example.com" }
+{ "email": "owner@example.com", "turnstile_token": "optional" }
 ```
+
+- `turnstile_token` (string, optional): browser verification token forwarded to the account center when supplied.
 
 Response: `204`.
 
-Errors: the account center's status and message; `502` with `code` `account_unreachable` when it cannot be reached.
+Errors: the account center's 4xx status, message, `code` and `Retry-After` header (when present); `502` with `code` `account_unreachable` when it cannot be reached.
 
 Events: none.
 
@@ -94,6 +96,57 @@ Request:
 Response: `200` with the body of `GET /v1/relay`.
 
 Errors: `401` invalid code; others as for start.
+
+Events: none.
+
+### POST /v1/relay/account/login/start
+
+Auth: admin
+Effect: Starts a browser-hosted account sign-in challenge with the account center and holds its device code in memory only (never written to disk), replacing any previous pending sign-in.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "verification_url": "https://authenticator.gyres.app/login?code=ABCD-EFGH",
+  "user_code": "ABCD-EFGH",
+  "expires_at": 1700000600,
+  "interval": 2
+}
+```
+
+- `verification_url` (string): browser sign-in URL for the owner to open.
+- `user_code` (string): confirmation code shown alongside the link so the owner can match it on the sign-in page.
+- `expires_at` (integer): Unix timestamp in seconds when the pending challenge expires.
+- `interval` (integer): recommended polling interval in seconds.
+
+Errors: the account center's 4xx status, message, `code` and `Retry-After` header (when present); `502` with `code` `account_unreachable` when it cannot be reached.
+
+Events: none.
+
+### POST /v1/relay/account/login/poll
+
+Auth: admin
+Effect: Polls the account center for completion of the held browser sign-in challenge. Once approved, clears the pending challenge, saves the account session in Core's home (never in `config.json`) and restarts the relay connector if enabled.
+
+Request: no body.
+
+Response:
+
+- `202` while the sign-in has not yet been approved in the browser:
+
+```json
+{ "status": "pending" }
+```
+
+- `200` with the body of `GET /v1/relay` once approved.
+
+Errors:
+
+- `410` with `{"error":"…","code":"expired"}` or `{"error":"…","code":"consumed"}` when no sign-in is pending, the challenge expired, or it was already completed (clears the pending challenge).
+- Other account center 4xx statuses forward its message, `code` and `Retry-After` header (when present); `502` with `code` `account_unreachable` when it cannot be reached.
 
 Events: none.
 
