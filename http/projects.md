@@ -162,7 +162,7 @@ Errors:
 - `400` Bot conversations run on a configured provider, not an external agent
 - `400` the Coordinator model is not an enabled provider's active model (the message says why)
 - `400` the project could not be saved (the message says why)
-- `409` another project already has this name
+- `409` another project already has this name; `code` is `project_name_taken`, or `project_name_archived` when an archived project holds it
 
 Events: `bot.changed`.
 
@@ -194,14 +194,14 @@ Errors:
 - `400` the same directory, name and Bot field failures as create
 - `400` project not found
 - `404` project not found (a body with only Bot fields)
-- `409` another project already has this name
+- `409` another project already has this name; `code` is `project_name_taken`, or `project_name_archived` when an archived project holds it
 
 Events: `bot.changed`; `session.settings` for the Bot's chats when the Coordinator model changed.
 
 ### DELETE /v1/projects/{project}
 
 Auth: any key
-Effect: Forgets the registration. Directories, library files, instructions, project memory, and conversation bindings are left in place. The project's Coordinator chats stay Bot chats (listed in `GET /v1/bot`'s `chats`), and its Bots stay bound to its id, the lead included, no longer leading. A later create with the same primary path, or the same name for a project without folders, can take this id again, and its Coordinator chat with it (its Bot leads again).
+Effect: Forgets the registration. Directories, library files, instructions, project memory, and conversation bindings are left in place (to delete them, use `POST /v1/projects/{project}/purge`). The project's Coordinator chats stay Bot chats (listed in `GET /v1/bot`'s `chats`), and its Bots stay bound to its id, the lead included, no longer leading. A later create with the same primary path, or the same name for a project without folders, can take this id again, and its Coordinator chat with it (its Bot leads again).
 
 Path: `project` project id.
 
@@ -219,6 +219,59 @@ Errors:
 - `500` the registration could not be updated
 
 Events: `bot.changed`.
+
+### GET /v1/projects/{project}/purge
+
+Auth: any key
+Effect: Counts what `POST /v1/projects/{project}/purge` would delete. Works for a registered project and for an id that is no longer registered (a removed project, or one whose conversations are left in the missing-project group).
+
+Path: `project` project id.
+
+Response: `200`
+
+```json
+{
+  "project_id": "p1",
+  "registered": true,
+  "conversations": 3,
+  "running": 0,
+  "tasks": 1,
+  "schedules": 0,
+  "triggers": 0,
+  "memory": true,
+  "data_dir": true
+}
+```
+
+`conversations` counts the conversations bound to the project, archived and hidden ones included; `running` those with a run in progress. `data_dir` is the project's Core data directory (instructions, library, list, the conversations' own directories); `memory` its project memory.
+
+Errors:
+
+- `404` nothing is stored for this id
+
+### POST /v1/projects/{project}/purge
+
+Auth: any key
+Effect: Permanently deletes the project as if it had never been created: its registration, its conversations (with everything Core stores for each), instructions, project memory, library, list, Tasks, schedules and triggers that target it, and the removed-project record, so a later create never takes the id back. The project's own directories and files are never touched. Refused while any of its conversations runs; nothing is cancelled. When a conversation cannot be deleted, the project's other data stays and a retry finishes.
+
+Path: `project` project id (registered or not).
+
+Request: no body.
+
+Response: `200`
+
+```json
+{ "ok": true, "conversations_deleted": 3 }
+```
+
+Errors:
+
+- `404` nothing is stored for this id
+- `409` `code` `project_running`: a conversation of the project is running; stop it first
+- `409` some conversations could not be deleted (the message lists them)
+- `500` the project's data could not be deleted
+
+Events: `sessions.changed`, `schedules.changed`, `bot.changed`.
 
 ### POST /v1/projects/{project}/coordinator
 

@@ -596,7 +596,8 @@ Response: `200`
 - `ready` is true when that package can be installed. `downloading` is true while the desktop is still downloading it.
 - `received_bytes` and `total_bytes` are how much of the package has arrived and its size, while `downloading` is true and the size is known; omitted otherwise. They are as fresh as the desktop's last report (about every two seconds).
 - `automatic` is true when the desktop will install a ready update by itself.
-- `phase` is omitted while idle. `requested` means an install has been asked for. `waiting_steps` means a run or a memory review is still finishing. `waiting_persistence` means a run cannot be saved for a restart. `waiting_idle` means runs are going and will not be suspended. `restarting` means the desktop is restarting. Until the desktop has accepted an install request, `phase` stays `requested` even if the desktop has already moved on.
+- `phase` is omitted while idle. `requested` means an install has been asked for. `waiting_terminal` means a program runs in a desktop terminal tab and the restart would end it; the desktop waits before asking Core to prepare. `waiting_steps` means a run or a memory review is still finishing. `waiting_persistence` means a run cannot be saved for a restart. `waiting_idle` means runs are going and will not be suspended. `restarting` means the desktop is restarting. Until the desktop has accepted an install request, `phase` stays `requested` even if the desktop has already moved on.
+- `busy_terminals` (array of strings) names the desktop terminal tabs the restart waits on, each by its program or else its title, while `phase` is `waiting_terminal`; omitted otherwise.
 - `error` is true when the last download or restart failed. There is no error message. While an install request is still waiting for the desktop, `error` is false.
 - A report older than 15 seconds is discarded. The body is then `supported`, `ready`, `downloading`, `automatic` and `error` all false, and `version` `""`, with `available_version`, `received_bytes`, `total_bytes` and `phase` omitted.
 
@@ -1136,7 +1137,9 @@ Request:
 { "version": "1.2.4" }
 ```
 
-- `version` (string) must be exactly the `available_version` from a fresh `GET /v1/update`. The body is one JSON object of at most 128 KiB and may contain only this field.
+- `version` (string) must be exactly the `available_version` from a fresh `GET /v1/update`. The body is one JSON object of at most 128 KiB and may contain only the fields listed here.
+- `force` (boolean, optional) restarts without waiting for programs in desktop terminal tabs (`phase` `waiting_terminal`). Unlike a plain repeat, it replaces a pending request.
+- `cancel` (boolean, optional) withdraws a pending install request instead; `version` is then not needed. With automatic installation on, the desktop then leaves this version until its next launch or an explicit request.
 
 Response: `202`
 
@@ -1150,6 +1153,7 @@ Errors:
 
 - `400` invalid settings request (the body is not a JSON object of the field above, or is larger than 128 KiB)
 - `409` update is not ready; refresh status. The desktop has not reported in the last 15 seconds, `supported` or `ready` is false, or `version` is empty or is not the reported `available_version`.
+- `409` no restart to cancel; refresh status. For `cancel`: the desktop has not reported in the last 15 seconds, is not supported, or is already restarting.
 
 Events: none.
 
