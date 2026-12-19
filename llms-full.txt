@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v1.2.5. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v1.2.6. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -10995,8 +10995,8 @@ Errors:
 - `400` first run is after deadline
 - `400` conversation not found, the project does not exist, or the workspace is unavailable
 - `400` unknown or unconfigured model, or the provider cannot be used
-- `400` Codex cannot run scheduled tasks, or pi cannot run scheduled tasks
-- `400` Claude or Grok unattended use is off (`Claude is not allowed to run unattended. Turn on "Allow unattended use" for Claude in Settings → External agents to let scheduled tasks use it.`; the same sentence with Grok)
+- `400` the external agent does not support unattended runs (`<agent> cannot run scheduled tasks`; every built-in external agent supports them)
+- `400` the external agent's unattended use is off (`Claude is not allowed to run unattended. Turn on "Allow unattended use" for Claude in Settings → External agents to let runs nobody started by hand use it.`; the same sentence with the other agents' names)
 - `400` deliver `origin` is only available when the plan is saved from a Bot chat
 - `400` unknown delivery target (the message lists `local`, `main` and the configured kinds, or says no channels are configured)
 - `400` notify must be default, all, errors or never
