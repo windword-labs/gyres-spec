@@ -32,6 +32,24 @@ A key sees and decides only the requests of its own user's conversations, the co
 
 Changes publish `approvals.changed` on `GET /v1/events`, with no conversation id. One request can publish it more than once. Refetch `GET /v1/approvals`. Submitting a policy or a mode that is already stored publishes nothing.
 
+### Directory requests
+
+A Bot whose directory access is limited to an allowlist (see [Bots](bot.md)) does not simply fail a file or shell call on a path outside it when the call runs in an attended turn of the first user's conversation: the call waits on a request with `dir_policy` set. Approving it adds `dir_policy.allow_path` to that Bot's `allow_paths` (the Bot's profile changes as if it were saved with `PUT /v1/bots/{id}`; a directory whose name contains `*`, `?` or `[` is stored with each such character written as a one-character class such as `[*]`, so the entry matches that directory only), then the call runs if the policy now lets it through. Rejecting it fails the call with the same tool result as a refusal (below). Only the first user may approve one; offer "allow this directory" and "not this time", or only the link to the Bot's settings for any other user. Such a request is `once_only` true, no grant or mode covers it, and a rejected directory does not ask again in that run.
+
+A denylist hit, a Bot with no local directory access, an unattended run, a turn a chat channel (Feishu, Discord) or a peer started, and another user's conversation never wait: the call fails at once. Its tool result (`tool_end` and the stored transcript) has `is_error` true, the refusal text in `content`, and `details.dir_policy`:
+
+```json
+{"kind": "not_in_allowlist", "path": "/work/other/notes.txt", "bot_id": "bot-0123456789abcdef", "allow_path": "/work/other"}
+```
+
+- `kind` is `not_in_allowlist`, `denied` (a `deny_paths` rule matched) or `none` (the Bot reads no local directories).
+- `path` is the absolute path the policy compared (symbolic links resolved).
+- `rule` is the matching `deny_paths` rule; only with `denied`.
+- `bot_id` is the Bot whose policy refused the call.
+- `allow_path` is the directory approving would add: `path` itself when it is a directory, else the directory holding it. Only with `not_in_allowlist`.
+
+A request's `dir_policy` has the same fields (always `not_in_allowlist`). Its `resource` names the directory too, so a client that does not know `dir_policy` still shows what approving does. A `denied` or `none` refusal can only be changed in the Bot's directory settings.
+
 ### GET /v1/approvals
 
 Auth: any key
@@ -107,7 +125,7 @@ Response: `200`
 - `state.config` is the policy above. `state.grants` is every grant, in stored order, or `[]`. `state.session_modes`, `state.project_modes`, and `state.bot_modes` map a conversation, Project, or Bot id to `ask`, `edit`, `auto` or `allow`, or `{}`. Non-first users receive empty maps for `project_modes` and `bot_modes`.
 - `requests` is the history page, newest `created_at` first, every `status`, after the `session_id` filter. `total` is the filtered count before paging. `next_offset` is the index just after this page; it equals `total` when this page reaches the end.
 - `pending` is the number of requests with `status` `pending`, across every conversation. `pending_requests` is those requests, newest first, not paged and not filtered. A waiting request is also in `requests` when the filter and the page include it.
-- Request fields that are present when set: `tool_identity` (string), `tool_wide` (true), `policy_session` (parent conversation id), `tool_label` (text to show), `once_only` (true), `peer_id` (triggering peer Core instance id), `peer_name` (peer display name), `peer_grantable` (true only when forced by peer provenance and not a hard once-only guard such as the process guard), `scope`, `reason`, `resolver`, `finished_at`. They are omitted when empty. `unattended` false is still present. When `auto` mode escalates a call to a `pending` card, `reason` holds the redline or auto-reviewer rationale until the request is decided (at which point `reason` reflects the final decision).
+- Request fields that are present when set: `tool_identity` (string), `tool_wide` (true), `policy_session` (parent conversation id), `tool_label` (text to show), `once_only` (true), `peer_id` (triggering peer Core instance id), `peer_name` (peer display name), `peer_grantable` (true only when forced by peer provenance and not a hard once-only guard such as the process guard), `dir_policy` (a [directory request](#directory-requests)), `scope`, `reason`, `resolver`, `finished_at`. They are omitted when empty. `unattended` false is still present. When `auto` mode escalates a call to a `pending` card, `reason` holds the redline or auto-reviewer rationale until the request is decided (at which point `reason` reflects the final decision).
 - `tool` is the tool name. For an external agent it is `codex`, `grok`, `pi` or `claude`. `tool_identity` is then `agent:<agent>`, or `agent:<agent>:<operation>` when the grant covers one operation type; `tool_label` is the agent name, or that name, ` · `, and a short operation phrase. A plugin tool uses a `plugin:` identity. `tool_label` is otherwise a short label such as `exec_command · process guard` or `Computer use / ` plus the app name.
 - `resource` is the text to show for the target. For `write` and `edit` it is the absolute file path. Otherwise it is a description of the call, often the arguments as JSON text. `input` is the tool arguments as a JSON value. `cwd` is the working directory. `run_id` identifies the run that asked. `tool_call_id` identifies the call inside that run.
 - `resolver` is set when this route did not make the decision. It is `hook:` plus a handler id when a hook allowed that one call, `peer_grant:` plus a peer instance id when an active temporary peer allowance approved it, `panel:` plus a plugin id when a plugin panel did, `auto:rule` when `auto` mode's deterministic safe rules approved it, or `auto:classifier` when `auto` mode's reviewer model approved it; those approved records have `scope` `once`. It is `auto:classifier` on a `denied` record blocked by the reviewer model, or `policy:unattended` on a `denied` record that the unattended policy refused (including a once-only request or an `auto` escalation in an unattended run).
@@ -275,6 +293,7 @@ Request:
 - `reject` records `rejected`, stores no grant, and leaves every other waiting request alone.
 - `session` stores a grant with `scope` `session` and `session_id` equal to the request's `session_id` (the child conversation, when the card is the child's). `global` stores a grant with `scope` `global` and no `session_id`. Each matching waiting request is `approved` with that same `scope`. One whose run is already cancelled is `cancelled`, with `reason` `context canceled` or `context deadline exceeded`. One whose check fails is `expired`, with `reason` the check. Those outcomes still record that `scope`. A tool-wide grant replaces grants of that same tool, in the same scope and the same `session_id`, that it covers. A grant that is not tool-wide replaces only a non-tool-wide grant of the same tool and the same `key` in that scope.
 - `once_only` true ignores `session` and `global`: the request is approved `once`, and no grant is stored. Offer `once` and `reject` for that card (plus the temporary peer allowance control when `peer_grantable` is true).
+- A [directory request](#directory-requests) approved by the first user (any `scope` other than `reject`) first adds its `dir_policy.allow_path` to the Bot's `allow_paths`. If the decision then fails, the entry is removed again, unless it was there before or another approved or pending directory request relies on it.
 - A missing or unknown `scope` is refused. Unknown fields are ignored. The body is one JSON object of at most 4096 bytes.
 
 Response: `200`
@@ -289,6 +308,9 @@ Errors:
 
 - `400` invalid decision (the body is not a JSON object of at most 4096 bytes), invalid `peer_grant`, or `peer_grant` combined with `reject`
 - `403` `peer_grant` requested on a non-`peer_grantable` card (such as a process guard card), by a hook token, or by another user
+- `403` `only the first user can allow a directory for a Bot`: approving a directory request with another user's key or a hook token
+- `400` `a directory request takes no peer grant`
+- `409` approving a directory request whose Bot no longer limits its directories to an allowlist, or whose profile cannot be saved; the message says why and the request stays pending
 - `409` invalid approval scope
 - `409` approval is no longer pending (unknown id, already decided, or already expired)
 - `409` peer is no longer paired (when `peer_grant` is set)

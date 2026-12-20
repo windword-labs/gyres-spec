@@ -667,7 +667,7 @@ A tool call finished, or a call in a truncated reply was failed without running.
 - `call` is the same shape as `tool_start`.
 - `result.content` is tool content. An empty result is `[]`.
 - `result.is_error` is `true` when the tool failed.
-- `result.details` is an optional object whose fields depend on the tool. Omitted when empty.
+- `result.details` is an optional object whose fields depend on the tool. Omitted when empty. A call a Bot's directory policy refused has `details.dir_policy` (`kind`, `path`, `rule`, `bot_id`, `allow_path`; see [directory requests](http/approvals.md#directory-requests)).
 
 Refetch: nothing. Show `result` on that call. This `result` has no `tool_call_id` or `tool_name`; those are on `call`.
 
@@ -757,6 +757,7 @@ An approval request was opened, denied immediately by the unattended policy, or 
 - `reason` is why it was denied, rejected, expired, or cancelled. Omitted while pending.
 - `finished_at` is set once the request is no longer pending.
 - `once_only` is `true` for a request that cannot be covered by a grant. Omitted otherwise.
+- `dir_policy` is set on a request that asks to add a directory to a Bot's allowlist ([directory requests](http/approvals.md#directory-requests)). Omitted otherwise.
 - `tool_identity`, `tool_wide`, `policy_session`, `tool_label`, and `resolver` are present when set. `resolver` names who decided when it was not a person at the card.
 - `unattended` is a boolean and is present even when `false`. `tool_wide` is present only when `true` (the request covers the whole tool).
 - The match key used to compare requests is not included.
