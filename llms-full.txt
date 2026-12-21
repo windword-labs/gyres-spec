@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v1.4.1. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v1.4.2. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -5917,7 +5917,7 @@ External agents use the provider ids `local-codex`, `local-grok`, `local-pi`, `l
 ### GET /v1/chat-defaults
 
 Auth: any key
-Effect: Returns the Settings default model, the model a new conversation would use when that default is missing, and the host-wide `question_auto_select` preference.
+Effect: Returns the Settings default model, the model a new conversation would use when that default is missing, and the host-wide `question_auto_select` and `reply_language` preferences.
 
 Request: no body.
 
@@ -5937,13 +5937,15 @@ Response: `200`
     "reasoning_effort": "",
     "speed": ""
   },
-  "question_auto_select": true
+  "question_auto_select": true,
+  "reply_language": ""
 }
 ```
 
 - `defaults` is the Settings default: the selected provider, or else the first enabled provider that has an active model, and that provider's first active model, along with the saved `reasoning_effort` when supported by that model (otherwise `""`). It is JSON `null` when no enabled provider has an active model. `speed` is always `""`.
 - `effective` is the same object when `defaults` is set. When `defaults` is null, it is the first provider row of `GET /v1/models`, with empty `reasoning_effort` and `speed`. When that list has no provider row, `provider_id` is empty and `model` is the configured connection's model, or `""`.
 - `question_auto_select` (boolean, default `true`): when `true`, unanswered user questions automatically select the first option after 60 seconds. When `false`, interactive foreground turns wait without a deadline until answered or cancelled, while unattended runs, subagents, chat channels, and autonomous goals still keep the 60-second automatic fallback.
+- `reply_language` (string, default `""`): empty means Auto (replies match the language of the user's messages). A non-empty value pins the assistant's reply language across chats (intermediate progress notes and final replies), unless the user explicitly asks for another language in a message.
 
 Errors:
 
@@ -6473,7 +6475,7 @@ Events: none.
 ### PUT /v1/chat-defaults
 
 Auth: admin
-Effect: Updates the Settings default model, the host-wide `question_auto_select` preference, or both. When a model is supplied, that provider becomes the selected provider and the model becomes its first active model; other providers are unchanged. Omitted parts keep their stored values. Returns the same object as `GET /v1/chat-defaults`.
+Effect: Updates the Settings default model, the host-wide `question_auto_select` preference, the host-wide `reply_language` preference, or any combination. When a model is supplied, that provider becomes the selected provider and the model becomes its first active model; other providers are unchanged. Omitted parts keep their stored values. Returns the same object as `GET /v1/chat-defaults`.
 
 Request:
 
@@ -6483,18 +6485,20 @@ Request:
   "model": "demo-model",
   "reasoning_effort": "",
   "speed": "",
-  "question_auto_select": true
+  "question_auto_select": true,
+  "reply_language": "English"
 }
 ```
 
-- Supply a model choice (`provider_id` and `model`), `question_auto_select`, or both. An empty object `{}` is rejected.
+- Supply a model choice (`provider_id` and `model`), `question_auto_select`, `reply_language`, or any combination. An empty object `{}` is rejected.
 - When any model field (`provider_id`, `model`, `reasoning_effort`, or `speed`) is present, `provider_id` and `model` are required, the model must be an active model of an enabled provider (external agents are refused), `reasoning_effort` may be empty (model default) or any entry offered in that model's `reasoning_efforts`, and `speed` must be empty.
 - `question_auto_select` (boolean, optional) updates the host-wide user-question auto-select preference without requiring a model choice.
+- `reply_language` (string, optional) updates the host-wide reply language without requiring a model choice. Surrounding whitespace is trimmed; empty `""` resets to Auto (follow the user's language). At most 64 Unicode characters; newlines and control characters are rejected.
 - Unknown fields are ignored. The body is at most 4096 bytes.
 
 Response: `200`
 
-The body is the `GET /v1/chat-defaults` object after the save. `defaults` and `effective` carry the saved provider, model, and `reasoning_effort`, with empty `speed`, alongside the current `question_auto_select` boolean.
+The body is the `GET /v1/chat-defaults` object after the save. `defaults` and `effective` carry the saved provider, model, and `reasoning_effort`, with empty `speed`, alongside the current `question_auto_select` boolean and `reply_language` string.
 
 Errors:
 
@@ -6504,9 +6508,11 @@ Errors:
 - `400` unknown or unavailable model
 - `400` unsupported reasoning_effort for this model
 - `400` speed currently requires an external agent model
+- `400` reply_language must not contain newlines or control characters
+- `400` reply_language must be at most 64 characters
 - `500` Core has no home directory, or the setting could not be saved
 
-Events: `chat_defaults.changed` when the default model or `question_auto_select` changed; otherwise none.
+Events: `chat_defaults.changed` when the default model, `question_auto_select`, or `reply_language` changed; otherwise none.
 
 ### PUT /v1/context-default
 
@@ -16244,7 +16250,7 @@ Refetch: `GET /v1/triggers`.
 
 ### chat_defaults.changed
 
-The Settings default model or `question_auto_select` preference changed (provider settings, the chat-defaults update, or a config write) and the new value differs from the previous one.
+The Settings default model, `question_auto_select`, or `reply_language` preference changed (provider settings, the chat-defaults update, or a config write) and the new value differs from the previous one.
 
 ```json
 { "type": "chat_defaults.changed" }

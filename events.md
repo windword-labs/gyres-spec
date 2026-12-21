@@ -195,7 +195,7 @@ Refetch: `GET /v1/triggers`.
 
 ### chat_defaults.changed
 
-The Settings default model or `question_auto_select` preference changed (provider settings, the chat-defaults update, or a config write) and the new value differs from the previous one.
+The Settings default model, `question_auto_select`, or `reply_language` preference changed (provider settings, the chat-defaults update, or a config write) and the new value differs from the previous one.
 
 ```json
 { "type": "chat_defaults.changed" }
