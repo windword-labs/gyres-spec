@@ -58,7 +58,7 @@ A list row can have `running: true` and `run_state: "paused"`. A leftover receip
 - `created` is the `ts` of the first record on the main path, including a context record, or `modified` when there is none. `modified` is the transcript file's modification time.
 - `message_count` counts records on the main path except context records. A tool result counts. Context records still appear in `GET /v1/sessions/{id}`.
 - `first_message` is the text of the first user or assistant record on that path that is not a context record. Text blocks are joined with one space and trimmed. On a user message, a second text block that is a `<session_references>` wrapper is skipped. Tool results contribute no text. `""` when nothing qualifies. Always present.
-- A context record has `metadata.contextUpdateKey` of `workspace_environment`, `current_date`, `bot_memory`, or `workspace_roots_status`.
+- A context record has `metadata.contextUpdateKey` of `workspace_environment`, `current_date`, `bot_memory`, `workspace_roots_status`, or `thread_ledger_seed`.
 - `title` is omitted when no custom title is stored. Clients then show `first_message`.
 - `pinned_at` is omitted when the conversation is not pinned. Pinning again keeps the original time.
 - `model` is `{"provider_id","model"}` of the conversation's saved `settings` (`GET /v1/sessions/{id}/settings`), without reasoning effort or speed. It is omitted when no model is saved; a turn then uses the Settings default. An external-agent conversation carries the agent's provider id (`local-codex`, `local-grok`, `local-pi`, `local-claude`, `local-cursor`, `local-dsh`).
@@ -283,7 +283,7 @@ Content blocks carry only the fields of their `type`:
 ```
 
 - `kind` is `project` or `scratch`. `cwd` and `kind` are always present.
-- `project_id`, `roots`, `follow_primary`, `library`, `chat_dir`, `child_root`, `worktree_root`, `worktree_branch`, `worktree_base`, and `managed_worktree` are omitted when empty or false. `id` (a UUID) is set on a scratch workspace and omitted otherwise. `follow_primary` means `cwd` tracks the project's primary directory.
+- `project_id`, `roots`, `follow_primary`, `library`, `chat_dir`, `child_root`, `worktree_root`, `worktree_branch`, `worktree_base`, `managed_worktree`, and `list_item_id` are omitted when empty or false. `id` (a UUID) is set on a scratch workspace and omitted otherwise. `follow_primary` means `cwd` tracks the project's primary directory. `list_item_id` names the bound project list item when the conversation shares a Project Thread Fact Ledger.
 - `child_root` is the directory a child conversation was given when that directory is not one of the parent's.
 - `worktree_root`, `worktree_branch`, `worktree_base`, and `managed_worktree` are set when the conversation is bound to a sibling or Core-managed git worktree of a project; `roots` then lists `worktree_root` followed by `library` and `chat_dir` (not the project's main checkout). `managed_worktree` is true only for worktrees provisioned by Core.
 - `status.available` is false when `cwd` or, for a project, its primary directory cannot be used. An extra root is listed with `available: false` but does not by itself clear `status.available`. A project library or conversation directory that has not been created yet still counts as available.
@@ -1404,6 +1404,187 @@ Errors:
 - `500` the recap could not be saved
 
 Events: `session.recap`
+
+### GET /v1/sessions/{id}/ledger
+
+Auth: any key
+Effect: Returns the active folded Fact Ledger entries for this conversation and lane, together with whether the Fact Ledger plugin is currently enabled, the conversation's Project id (when bound to a registered project), and the bound Project list Thread item (when linked via `PUT /v1/sessions/{id}/ledger/thread` and the item still exists in `list.json`). When bound to a Project Thread item, entries are read and folded from `<data>/projects/<project_id>/ledger/<item_id>.jsonl`, checking each anchored entry's `(origin_session_id, anchor_message_id)` against its origin session's active lane path when that session still exists (keeping settled facts from deleted sessions). Otherwise entries are folded from the conversation's local ledger, where anchored entries stay only while their anchor remains on the lane's active path and owner-pinned entries belong to their lane. Superseded entries are omitted. Nothing is changed.
+
+Path: `id` session id or lane handle.
+
+Query:
+
+- `lane` (string, optional): lane identifier (`main` or a side lane id). When `id` is already a lane handle, `lane` must match it if supplied.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "enabled": true,
+  "project_id": "3f2a1c0e-6b7d-4e18-9c0a-1b2d3e4f5a6b",
+  "thread": {
+    "id": "li_0123456789abcdef",
+    "key": "GYR-12",
+    "title": "Auth refactor"
+  },
+  "entries": [
+    {
+      "id": "f-0123456789ab",
+      "ts": "2026-10-14T12:20:00Z",
+      "kind": "decision",
+      "text": "Use append-only JSONL files",
+      "source": "owner"
+    },
+    {
+      "id": "f-abcdef012345",
+      "ts": "2026-10-14T12:25:00Z",
+      "kind": "evidence",
+      "text": "Race test suite passed",
+      "source": "compact",
+      "anchor_message_id": "msg_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+      "origin_session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+      "head": "f782ccf"
+    }
+  ]
+}
+```
+
+- `enabled` (boolean): whether the Fact Ledger plugin is active.
+- `project_id` (string, omitted when the conversation is not bound to a registered project): the bound project id.
+- `thread` (object or `null`): `{id, key, title}` of the bound Project list item when linked and still present in the project's list; `null` otherwise (including when the item was deleted from the list, in which case reads and writes transparently fall back to the conversation's local ledger).
+- `entries` (array): active entries in chronological order (always an array, `[]` when empty). Each entry carries `id`, `ts` (UTC RFC 3339), `kind` (`decision`, `dead_end`, or `evidence`), `text`, `source` (`owner`, `ask`, or `compact`), and optional `lane` (omitted for main and Thread ledgers), `because`, `anchor_message_id` (omitted on owner-pinned entries), `origin_session_id` (session or lane handle that recorded an anchored Thread entry), and `head` (short lowercase hex Git commit SHA, 7 to 40 hex chars, on `evidence` entries when recorded).
+
+Errors:
+
+- `400` invalid lane or lane mismatch with session handle
+- `404` session not found
+- `500` the ledger could not be read
+
+Events: none.
+
+### POST /v1/sessions/{id}/ledger
+
+Auth: any key
+Effect: Appends a new owner-pinned Fact Ledger entry (`source: "owner"`, no message anchor) to the bound Project Thread ledger (when linked to an existing project list item) or the conversation's local ledger so it persists across message edits and future window rotations until dismissed. When `kind` is `evidence` and `head` is omitted, Core records the workspace repository's short Git `HEAD` SHA best-effort.
+
+Path: `id` session id or lane handle.
+
+Query:
+
+- `lane` (string, optional): lane identifier used when the request body omits `lane`.
+
+Request: JSON object (at most 16384 bytes).
+
+```json
+{
+  "kind": "evidence",
+  "text": "Race suite green after lock fix",
+  "because": "Verified with -race",
+  "head": "f782ccf"
+}
+```
+
+- `kind` (string, required): `decision`, `dead_end`, or `evidence`.
+- `text` (string, required): 1 to 1000 Unicode code points after trimming.
+- `because` (string, optional): premise or cause, at most 1000 Unicode code points after trimming.
+- `head` (string, optional): 7 to 40 character hex Git commit SHA (valid on `evidence` entries only; leading `@` stripped).
+- `lane` (string, optional): lane identifier; must match `id` when `id` is a lane handle.
+
+Response: `201`, the appended entry object.
+
+Errors:
+
+- `400` invalid json, invalid lane, invalid kind, blank text, text/because over 1000 characters, or invalid `head`
+- `404` session not found
+- `500` the ledger entry could not be saved
+
+Events: `project_list.changed` when the conversation is bound to a Project Thread item; none otherwise.
+
+### DELETE /v1/sessions/{id}/ledger/{entry_id}
+
+Auth: any key
+Effect: Dismisses an active Fact Ledger entry by appending an owner-authored supersede record targeting `entry_id` to the bound Project Thread ledger (when linked) or the conversation's local ledger. The append-only ledger file is never rewritten.
+
+Path:
+
+- `id`: session id or lane handle.
+- `entry_id`: identifier of an active entry returned by `GET /v1/sessions/{id}/ledger`.
+
+Query:
+
+- `lane` (string, optional): lane identifier; must match `id` when `id` is a lane handle.
+
+Request: no body.
+
+Response: `204` with no body.
+
+Errors:
+
+- `400` invalid lane or lane mismatch with session handle
+- `404` session not found or ledger entry not found among active entries
+- `500` the supersede record could not be saved
+
+Events: `project_list.changed` when the conversation is bound to a Project Thread item; none otherwise.
+
+### PUT /v1/sessions/{id}/ledger/thread
+
+Auth: any key
+Effect: Binds a Project conversation to one `project_list` item so it shares that item's Project Thread Fact Ledger (`<data>/projects/<project_id>/ledger/<item_id>.jsonl`). Promotes any active folded entries from the conversation's local ledger into the target Thread ledger (deduplicated by `(kind, normalizedText)` against active entries already in the Thread ledger, stamping `origin_session_id` onto anchored entries), links the conversation's base session id into the item's `links.session_ids` (if not already present and under the link limit), and stores `list_item_id` on the conversation's workspace binding. Newly bound conversations with zero prior assistant messages and no active checkpoint receive the Thread's folded `## Pinned Facts` once on turn 1 as an invisible `thread_ledger_seed` context record so turns 2..N keep a byte-identical prefix.
+
+Path: `id` session id or lane handle.
+
+Query:
+
+- `lane` (string, optional): lane identifier; must match `id` when `id` is a lane handle.
+
+Request: JSON object (at most 16384 bytes) specifying exactly one of `item` or `create_title`.
+
+```json
+{ "item": "GYR-12" }
+```
+
+```json
+{ "create_title": "Auth refactor" }
+```
+
+- `item` (string, optional): existing list item `id` or key (any letter case) in the conversation's Project.
+- `create_title` (string, optional): non-blank title (at most 200 characters) creating a new `in_progress` item in the conversation's Project list.
+
+Response: `200`, the same shape as `GET /v1/sessions/{id}/ledger` (`{enabled, project_id, thread: {id, key, title}, entries}`).
+
+Errors:
+
+- `400` invalid json, invalid lane, both or neither of `item` and `create_title` supplied, or invalid title / list limits
+- `404` session or list item not found
+- `409` conversation is not bound to a registered project
+- `500` the list, ledger, or workspace binding could not be saved
+
+Events: `project_list.changed`.
+
+### DELETE /v1/sessions/{id}/ledger/thread
+
+Auth: any key
+Effect: Clears `list_item_id` from the conversation's workspace binding so subsequent ledger reads, writes, and compactions use the conversation's local ledger again. Does not delete the Project Thread ledger file or remove the conversation from the list item's `links.session_ids` history.
+
+Path: `id` session id or lane handle.
+
+Query:
+
+- `lane` (string, optional): lane identifier; must match `id` when `id` is a lane handle.
+
+Request: no body.
+
+Response: `204` with no body.
+
+Errors:
+
+- `400` invalid lane or lane mismatch with session handle
+- `404` session not found
+- `500` the workspace binding could not be updated
+
+Events: none.
 
 ### GET /v1/sessions/{id}/browser
 

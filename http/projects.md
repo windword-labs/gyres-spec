@@ -471,6 +471,7 @@ Response: `200`
       "workers": [],
       "children_done": 1,
       "children_total": 2,
+      "ledger_count": 3,
       "status_at": "2026-11-16T05:00:00Z",
       "linked_at": "2026-11-16T05:10:00Z",
       "created_at": "2026-11-16T05:00:00Z",
@@ -489,6 +490,7 @@ Response: `200`
 - `effective_status` is derived from the linked work, with no review step, in this order: `archived` and `done` as stored; `done` (`done_reason` `merged`) when every linked change is `merged` and no linked work runs; `in_progress` while linked work is queued, running or paused, waits on an approval (a worker's `waiting_approval`, or its agenda item waits for the owner), or failed (the worker's `status` says so); `for_review` (`review_reason` `pr` when the triggering change has `kind` `pr`, else `change`; `review_kind` names that kind) when a linked change is `open`; `in_progress` (`review_reason` `pr_closed` for `kind` `pr`, else `change_closed`; `review_kind` names that kind) when a linked change is `closed` without merging and none is `open` (also when another one is `merged`); `done` (`done_reason` `completed`) when linked work completed; otherwise the stored status. Finished or failed work and changes (merged ones included) count only when they are newer than `status_at` or were linked since then (links sent again unchanged do not count), so an item whose status was set by hand, for example sent back to `queued`, stays there until something new arrives. Library files do not move the status.
 - A parent with children: `children_total` and `children_done` count its children that are not archived. It is `done` when every child is and a child got its status, a link or finished work after the parent's `status_at` (a parent sent back after its children finished keeps its stored status), and otherwise, unless its stored status is `done` or `archived`, takes the most pressing of its own effective status and its children's (`for_review`, then `in_progress`, then `queued`, then `done`; with the child's `review_reason` and `review_kind`).
 - `workers` has one row per linked task Core still knows, shaped as in `GET /v1/projects/{project}/activity`. A standalone Task between attempts has no `session_id` and the status of its last outcome.
+- `ledger_count` is the count of active folded entries in this item's Project Thread Fact Ledger (`0` when no ledger file exists or no active entries remain).
 - External change states are what was last sent, or what an active plugin resolved in the background: on a read, each change stored as `open` whose `kind` matches an active plugin's link kind is looked up again in the background (a short shared cache; never links stored `merged` or `closed`; no lookup runs when no active plugin handles that kind). A merge or close found is published as `project_list.changed` and written back on the next read, as if the URL had been linked again with that state. The read never waits for the plugin; a failed lookup keeps the stored state. By default the bundled `github-pr` plugin handles `kind` `pr` using the host's own GitHub access (a logged-in `gh` CLI, else `GITHUB_TOKEN` / `GH_TOKEN`, else unauthenticated for public repositories; `github.com` or a GitHub Enterprise host `gh` is logged into).
 
 Errors:
@@ -601,6 +603,107 @@ Errors:
 
 - `404` project or item not found
 - `500` the list could not be saved
+
+Events: `project_list.changed`.
+
+### GET /v1/projects/{project}/list/{item}/ledger
+
+Auth: any key (first user only)
+Effect: Returns the active folded Project Thread Fact Ledger entries for one `project_list` item, together with whether the Fact Ledger plugin is enabled and the item's Thread summary (`id`, `key`, `title`, optional `note`, `effective_status`). Anchored entries are checked against their `origin_session_id`'s active lane path when that session still exists on disk and preserved if the origin session was deleted. Nothing is changed.
+
+Path: `project` project id. `item` the item's id or key (any letter case).
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "enabled": true,
+  "project_id": "3f2a1c0e-6b7d-4e18-9c0a-1b2d3e4f5a6b",
+  "thread": {
+    "id": "li_0123456789abcdef",
+    "key": "GYR-12",
+    "title": "Auth refactor",
+    "note": "Keep HTTP handlers stateless",
+    "effective_status": "in_progress"
+  },
+  "entries": [
+    {
+      "id": "f-0123456789ab",
+      "ts": "2026-10-14T12:20:00Z",
+      "kind": "evidence",
+      "text": "Race test suite passed",
+      "source": "owner",
+      "head": "f782ccf"
+    }
+  ]
+}
+```
+
+- `enabled` (boolean): whether the Fact Ledger plugin is active.
+- `project_id` (string): the project id.
+- `thread` (object): `{id, key, title, note?, effective_status}` for the list item (`note` omitted when empty).
+- `entries` (array): active entries in chronological order (always an array, `[]` when empty).
+
+Errors:
+
+- `403` caller is not the first user
+- `404` project or item not found
+- `500` the list or ledger could not be read
+
+Events: none.
+
+### POST /v1/projects/{project}/list/{item}/ledger
+
+Auth: any key (first user only)
+Effect: Appends a new owner-pinned Fact Ledger entry (`source: "owner"`, no message anchor) directly to the item's Project Thread ledger (`<data>/projects/<project_id>/ledger/<item_id>.jsonl`). When `kind` is `evidence` and `head` is omitted, Core records the project's primary directory's short Git `HEAD` SHA best-effort.
+
+Path: `project` project id. `item` the item's id or key (any letter case).
+
+Request: JSON object (at most 16384 bytes).
+
+```json
+{
+  "kind": "evidence",
+  "text": "Race suite green",
+  "because": "Verified locally",
+  "head": "f782ccf"
+}
+```
+
+- `kind` (string, required): `decision`, `dead_end`, or `evidence`.
+- `text` (string, required): 1 to 1000 Unicode code points after trimming.
+- `because` (string, optional): premise or cause, at most 1000 Unicode code points after trimming.
+- `head` (string, optional): 7 to 40 character hex Git commit SHA (valid on `evidence` entries only; leading `@` stripped).
+
+Response: `201`, the appended entry object.
+
+Errors:
+
+- `400` invalid json, invalid kind, blank text, text/because over 1000 characters, or invalid `head`
+- `403` caller is not the first user
+- `404` project or item not found
+- `500` the ledger entry could not be saved
+
+Events: `project_list.changed`.
+
+### DELETE /v1/projects/{project}/list/{item}/ledger/{entry_id}
+
+Auth: any key (first user only)
+Effect: Dismisses an active entry from the item's Project Thread ledger by appending an owner-authored supersede record targeting `entry_id`. The append-only ledger file is never rewritten.
+
+Path: `project` project id. `item` the item's id or key (any letter case). `entry_id` identifier of an active entry returned by `GET /v1/projects/{project}/list/{item}/ledger`.
+
+Request: no body.
+
+Response: `204` with no body.
+
+Errors:
+
+- `403` caller is not the first user
+- `404` project, item, or active ledger entry not found
+- `500` the supersede record could not be saved
 
 Events: `project_list.changed`.
 
