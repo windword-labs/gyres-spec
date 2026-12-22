@@ -651,6 +651,8 @@ Query: all optional.
 - `executor` is omitted, `gyres`, `all`, `agents`, `codex`, `grok`, `claude`, `pi` or `dsh`. Omitted and `gyres` keep Core's own rows (a missing `executor` counts as `gyres`). `agents` keeps every external-agent row. `all` keeps every row. `codex`, `grok`, `claude` and `pi` keep that agent (`dsh` is accepted and has no per-turn rows). It narrows the page, the summary, and every breakdown except `breakdown.executors`.
 - `masked` is `true` (keep only rows where the privacy plugin masked at least one value) or `false`. Omitted means `false`.
 - `project` is a Project id. It keeps the rows of that Project's conversations: every conversation bound to the Project's workspace (its chats and their side lanes, scheduled runs in it, Task attempts in it) and every conversation of a Task that belongs to the Project. Requests without a conversation (hooks and plugins outside a chat) are left out. It narrows the page, the summary and every breakdown. An unknown id is `404`.
+- `trace_item` is a Project list item id (up to 128 ASCII letters, digits, hyphens or underscores). It keeps rows attributed to that item: rows that recorded the item id directly, and older rows without recorded item attribution whose conversation is bound to or linked with the item (including its spawned subagents in the same Project). It combines with `project` and other filters.
+- `root_session` is a conversation id (a lane handle uses its base conversation). It keeps rows belonging to that conversation and its spawned subagent tree, matching rows that recorded the root id directly as well as older rows resolved through saved child lineage. It combines with other filters.
 - `tz` is an integer number of minutes, from -840 to 840, the same value JavaScript's `getTimezoneOffset()` returns. It names `breakdown.days` and `breakdown.day_models` and places `breakdown.hours`: that many minutes are subtracted from the UTC time (a negative value moves the clock forward) and the result is formatted `YYYY-MM-DD` (or read as weekday and hour). One offset applies to the whole range; daylight-saving changes inside it are not modelled. Omitted means `0`.
 - `offset` is how many matching rows to skip. Omitted means `0`. Past the end, `records` is empty and `total` is still the full count.
 - `limit` is the page size. Omitted or `0` means 100. Above 200 is treated as 200. The response `limit` is the value after that rule.
@@ -890,6 +892,7 @@ Response: `200`
 
 - `records` is the page, newest `started` first. The same `started` is ordered by `id` descending. The array is empty, not null, when nothing matches. `total` counts every matching row, not just the page. `summary` and `breakdown` also cover every matching row.
 - `version` is `1`. `id` is 32 lowercase hex and identifies one attempt. `request_id` is the logical request; retries share it and get a new `id` and a higher `attempt`. `session_id` is the conversation. `lane` is omitted for the main lane; otherwise `session_id` is the base conversation and the lane handle is `session_id`, a tilde, and `lane`. `run_id` is the run. `schedule_id` is set when a scheduled task started the run.
+- `project_id`, `root_session_id` and `trace_item_id` are optional attribution snapshots captured when the request was recorded: the Project id when bound to one, the base conversation id at the root of the session tree, and the bound or inherited Project list item id. Omitted when empty and on older rows.
 - `source` is the label the turn was started with, such as `interactive`, `scheduled` or `background`. `provider` and `model` are what the request was sent to. `fallback_from` is `provider id/model` of the conversation's model when a fallback model served this request instead, and is omitted otherwise.
 - `format` is `chat_completions` or `responses` for Core's own request. For an external-agent row it is the agent name, `codex`, `grok`, `claude` or `pi`.
 - `purpose` is why the request was made: `chat`, `compaction`, `memory_review`, `recap`, or a hook or plugin purpose. Older rows may omit it; that means chat.
@@ -926,6 +929,8 @@ Errors:
 - `400` invalid executor
 - `400` invalid time zone
 - `400` invalid masked filter
+- `400` invalid trace_item
+- `400` invalid root_session
 - `404` project not found
 - `500` cannot read usage records
 

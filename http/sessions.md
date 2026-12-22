@@ -957,7 +957,28 @@ Query: `limit` (1–20, default 10), `before` (a `run_id` from a previous page: 
       {"kind": "approval", "start": "…", "end": "…", "step": 1, "call_id": "call_1", "name": "exec_command", "approval_id": "…", "status": "approved"},
       {"kind": "tool", "start": "…", "end": "…", "step": 1, "attempt": 1, "call_id": "call_1", "name": "exec_command", "title": "go test ./internal/usage", "status": "ok"},
       {"kind": "child", "start": "…", "end": "…", "step": 2, "call_id": "call_2", "name": "helper", "child_session_id": "…", "child_task_id": "…", "status": "completed"}
-    ]
+    ],
+    "breakdown": {
+      "total_wall_ms": 72000,
+      "buckets": {
+        "model_ok": {"wall_ms": 18400, "cumulative_ms": 18400},
+        "model_failed_or_retry": {"wall_ms": 0, "cumulative_ms": 0},
+        "tool_ok": {"wall_ms": 9200, "cumulative_ms": 12400},
+        "tool_error_or_interrupted": {"wall_ms": 0, "cumulative_ms": 0},
+        "compaction": {"wall_ms": 0, "cumulative_ms": 0},
+        "approval_wait": {"wall_ms": 4100, "cumulative_ms": 4100},
+        "child": {"wall_ms": 26000, "cumulative_ms": 26000},
+        "other": {"wall_ms": 0, "cumulative_ms": 0}
+      },
+      "friction": {
+        "model_calls": 2, "model_retries": 0, "model_fallbacks": 0, "model_failures": 0,
+        "tool_calls": 2, "tool_errors": 0, "tool_interrupted": 0,
+        "compactions": 0, "truncations": 0, "approval_waits": 1
+      },
+      "tools": [
+        {"name": "exec_command", "calls": 2, "errors": 0, "interrupted": 0, "cumulative_ms": 12400}
+      ]
+    }
   }],
   "next_before": "task_…"
 }
@@ -974,6 +995,11 @@ Query: `limit` (1–20, default 10), `before` (a `run_id` from a previous page: 
   - `approval`: a wait for a decision: `start` when it was asked, `end` when decided; `status` is the approval's (`approved`, `rejected`, `denied`, `expired`, `cancelled`, `pending`); `resolver` names a decider other than a person.
   - `child`: a subagent or external-agent child dispatched by `call_id` in `step`, from its dispatch to the end of the child's own run (read from the child conversation; a child the parent did not wait for may end after the parent's run). `status` is `completed`, `failed` or `interrupted` (its run was stopped, or no end of it was recorded and the parent's run ended), or the outcome its delivery recorded; `running` while the child's run is open, which after the parent's run ended keeps `end` at `finished_at`.
 - A run has at most 400 spans; `truncated` is `true` when more were left out.
+- `breakdown` is derived from the run's full pre-truncation span list (and saved truncation checkpoints in `checkpoints.jsonl`) without writing any extra log:
+  - `total_wall_ms` is the run's wall duration (`finished_at - started_at` when finished, or elapsed time up to now while running).
+  - `buckets` splits spans into objective categories: `model_ok` (`model` spans that succeeded or are running without failure), `model_failed_or_retry` (`model` spans with `status` `failed`, `interrupted`, `cancelled`, or non-empty `failed_request`), `tool_ok` (`tool` spans with `status` `ok` or `running`), `tool_error_or_interrupted` (`tool` spans with `status` `error` or `interrupted`), `compaction`, `approval_wait`, `child`, and `other` (`background`, `memory_review`, `agent_turn`). Each bucket reports `wall_ms` (merged interval union clamped to the run's wall window, so `wall_ms <= total_wall_ms`) and `cumulative_ms` (sum of full span durations in the bucket, preserving parallel tool/child effort and post-run background time).
+  - `friction` counts factual events: `model_calls`, `model_retries` (`attempt > 1`), `model_fallbacks` (`fallback_from != ""`), `model_failures` (`status == "failed"`), `tool_calls`, `tool_errors`, `tool_interrupted`, `compactions`, `truncations` (saved truncation checkpoints attributed to the run), and `approval_waits`.
+  - `tools` aggregates per-tool `{name, calls, errors, interrupted, cumulative_ms}`, sorted by `cumulative_ms` descending then `name` ascending, capped at 20.
 - Older runs: requests recorded before Gyres kept call timing have no `first_token_at` or `step`. Runs converted from receipts written before the operation log have no tool or child spans. External-agent runs have their turns only, not the agent's own tool calls. A compaction a hook supplied sent no request and has no span.
 
 Errors: `400` invalid `limit`, `404` session not found or `before` is not one of its runs, `500` a record file cannot be read.

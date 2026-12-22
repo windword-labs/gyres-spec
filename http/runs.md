@@ -225,6 +225,67 @@ Errors:
 
 Events: none.
 
+### GET /v1/runs/summary
+
+Auth: any key
+Effect: Aggregates run outcomes, wall-clock union vs. cumulative bucket durations, friction counters, and top tools across matching conversations for the caller's user. Derived read-only from existing operation logs, usage records, approvals, transcripts, and checkpoints.
+
+Query: at least one scope parameter is required (`400` if all four are absent). Combining scope parameters intersects the resolved conversation sets (same semantics as `GET /v1/usage`). Always restricted to conversations owned by the caller's user.
+
+- `session`: a conversation id (covers all lanes of that conversation) or a lane handle (`<id>~<lane>`, covers only that lane).
+- `root_session`: a conversation id (lane handles use their base conversation); covers the root conversation and its spawned subagent tree (via bindings, child lineage, and snapshotted usage rows).
+- `trace_item`: a Project list item id; covers conversations bound to, linked with, or having usage rows snapshotted with that item (including same-Project subagent descendants; first user only for Project bindings/links).
+- `project`: a Project id (first user only; `404` for an unknown Project or non-first user).
+- `from` and `to`: optional RFC3339 timestamps filtering runs by `started_at` (`from` inclusive, `to` exclusive; `to` must be after `from`).
+
+At most 200 matching conversations (newest first) are scanned per request; `truncated` is `true` when more matched.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "sessions": 3,
+  "runs": 5,
+  "outcomes": {"completed": 4, "failed": 1},
+  "truncated": false,
+  "total_wall_ms": 48000,
+  "total_cumulative_ms": 74000,
+  "buckets": {
+    "model_ok": {"wall_ms": 21000, "cumulative_ms": 29500},
+    "model_failed_or_retry": {"wall_ms": 1800, "cumulative_ms": 1800},
+    "tool_ok": {"wall_ms": 11200, "cumulative_ms": 18400},
+    "tool_error_or_interrupted": {"wall_ms": 900, "cumulative_ms": 900},
+    "compaction": {"wall_ms": 0, "cumulative_ms": 0},
+    "approval_wait": {"wall_ms": 3000, "cumulative_ms": 3000},
+    "child": {"wall_ms": 19000, "cumulative_ms": 24000},
+    "other": {"wall_ms": 0, "cumulative_ms": 0}
+  },
+  "friction": {
+    "model_calls": 11, "model_retries": 1, "model_fallbacks": 0, "model_failures": 1,
+    "tool_calls": 9, "tool_errors": 1, "tool_interrupted": 0,
+    "compactions": 0, "truncations": 0, "approval_waits": 1
+  },
+  "tools": [
+    {"name": "exec_command", "calls": 5, "errors": 1, "interrupted": 0, "cumulative_ms": 14100}
+  ]
+}
+```
+
+- `sessions` counts distinct conversations with at least one matching run; `runs` counts matching runs; `outcomes` maps each run outcome (`completed`, `failed`, `aborted`, `declined`, `running`, …) to its count.
+- `total_wall_ms` is the merged wall-clock union across all matching runs' `[started_at, finished_at]` windows; `total_cumulative_ms` sums each matching run's wall duration.
+- `buckets` rolls up every matching run's spans: each bucket's `wall_ms` is the merged wall-clock union across all matching runs (always `<= total_wall_ms`), and `cumulative_ms` sums every span's duration across all matching runs.
+- `friction` sums every matching run's friction counters; `tools` merges per-tool stats across all matching runs, sorted by `cumulative_ms` descending then `name` ascending, capped at 20.
+
+Errors:
+
+- `400` missing scope filter, invalid `session` / `root_session` / `trace_item`, or invalid `from` / `to`
+- `404` unknown `project` (or `project` requested by a non-first user)
+- `500` a record file cannot be read
+
+Events: none.
+
 ### GET /v1/sessions/{id}/run-state
 
 Auth: any key
