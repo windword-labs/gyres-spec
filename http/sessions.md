@@ -58,7 +58,7 @@ A list row can have `running: true` and `run_state: "paused"`. A leftover receip
 - `created` is the `ts` of the first record on the main path, including a context record, or `modified` when there is none. `modified` is the transcript file's modification time.
 - `message_count` counts records on the main path except context records. A tool result counts. Context records still appear in `GET /v1/sessions/{id}`.
 - `first_message` is the text of the first user or assistant record on that path that is not a context record. Text blocks are joined with one space and trimmed. On a user message, a second text block that is a `<session_references>` wrapper is skipped. Tool results contribute no text. `""` when nothing qualifies. Always present.
-- A context record has `metadata.contextUpdateKey` of `workspace_environment`, `current_date`, `bot_memory`, `workspace_roots_status`, or `thread_ledger_seed`.
+- A context record has `metadata.contextUpdateKey` of `workspace_environment`, `current_date`, `bot_memory`, `workspace_roots_status`, `thread_ledger_seed`, or `thread_ledger_update`.
 - `title` is omitted when no custom title is stored. Clients then show `first_message`.
 - `pinned_at` is omitted when the conversation is not pinned. Pinning again keeps the original time.
 - `model` is `{"provider_id","model"}` of the conversation's saved `settings` (`GET /v1/sessions/{id}/settings`), without reasoning effort or speed. It is omitted when no model is saved; a turn then uses the Settings default. An external-agent conversation carries the agent's provider id (`local-codex`, `local-grok`, `local-pi`, `local-claude`, `local-cursor`, `local-dsh`).
@@ -193,7 +193,8 @@ Omitted as a whole when empty. Field names are camelCase.
 - `internalMessage`: `subAgentCompletion`, `turnAborted`, `dateStampReminder`, `goalContinuation`, `contextUpdate`, `coreMessage`, `botTaskResult`, `wake` (the hidden first message of a turn a [wake](runs.md#wakes) started), or `harnessSwitch` (a display-only divider written when a conversation switches between Gyres and an external agent or between two external agents).
 - `harnessSwitch`: `{"fromExecutor","fromLabel","toExecutor","toLabel","turns","toolCalls","omitted","handoff"}` on a `harnessSwitch` divider record (`omitted` and `handoff` omitted when false/empty). Records the deterministic bounded context handoff carried into the target harness.
 - `contextEpoch`: string.
-- `contextUpdateKey`: string. The four values listed under list rows mark a context record.
+- `contextUpdateKey`: string. The values listed under list rows mark a context record.
+- `ledgerSeenIds`: array of strings on `thread_ledger_seed` and `thread_ledger_update` context records, naming the active Fact Ledger entry IDs carried by that row.
 - `importedFrom`: `terminal` when the record was copied from a terminal session.
 - `source`: `bot` when the Bot sent the message into a conversation it opened, `schedule` for a Core-delivered report in a Bot chat, `peer` for a peer Bot's question, or `plugin:<name>` when a plugin sent it.
 - `targetSessionId`: on a notice Core recorded in a Bot chat about another conversation (an idle reminder), that conversation's id.
@@ -1480,7 +1481,7 @@ Response: `200`
 - `enabled` (boolean): whether the Fact Ledger plugin is active.
 - `project_id` (string, omitted when the conversation is not bound to a registered project): the bound project id.
 - `thread` (object or `null`): `{id, key, title}` of the bound Project list item when linked and still present in the project's list; `null` otherwise (including when the item was deleted from the list, in which case reads and writes transparently fall back to the conversation's local ledger).
-- `entries` (array): active entries in chronological order (always an array, `[]` when empty). Each entry carries `id`, `ts` (UTC RFC 3339), `kind` (`decision`, `dead_end`, or `evidence`), `text`, `source` (`owner`, `ask`, or `compact`), and optional `lane` (omitted for main and Thread ledgers), `because`, `anchor_message_id` (omitted on owner-pinned entries), `origin_session_id` (session or lane handle that recorded an anchored Thread entry), and `head` (short lowercase hex Git commit SHA, 7 to 40 hex chars, on `evidence` entries when recorded).
+- `entries` (array): active entries in chronological order (always an array, `[]` when empty). Each entry carries `id`, `ts` (UTC RFC 3339), `kind` (`decision`, `dead_end`, or `evidence`), `text`, `source` (`owner`, `ask`, `compact`, or `agent`), and optional `lane` (omitted for main and Thread ledgers), `because`, `anchor_message_id` (omitted on owner-pinned entries), `origin_session_id` (session or lane handle that recorded an anchored Thread entry), and `head` (short lowercase hex Git commit SHA, 7 to 40 hex chars, on `evidence` entries when recorded).
 
 Errors:
 

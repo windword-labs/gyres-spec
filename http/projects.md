@@ -644,7 +644,7 @@ Response: `200`
 - `enabled` (boolean): whether the Fact Ledger plugin is active.
 - `project_id` (string): the project id.
 - `thread` (object): `{id, key, title, note?, effective_status}` for the list item (`note` omitted when empty).
-- `entries` (array): active entries in chronological order (always an array, `[]` when empty).
+- `entries` (array): active entries in chronological order (always an array, `[]` when empty). Each entry carries `id`, `ts` (UTC RFC 3339), `kind` (`decision`, `dead_end`, or `evidence`), `text`, `source` (`owner`, `ask`, `compact`, or `agent`), and optional `because`, `anchor_message_id` (omitted on owner-pinned entries), `origin_session_id` (session or lane handle that recorded an anchored Thread entry), and `head` (short lowercase hex Git commit SHA, 7 to 40 hex chars, on `evidence` entries when recorded).
 
 Errors:
 
