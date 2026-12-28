@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v1.7.1. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v1.7.2. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -2520,6 +2520,7 @@ A successful body is `application/json`. An error body is `{"error":"<message>",
 - `avatar` (object): the primary's avatar, as in the Bot list. Absent while the Bot list cannot be used.
 - `tools_off` (array of strings, always present): the tool classes turned off for this Bot, as in the Bot list. Always `[]` for the primary, which cannot be restricted.
 - `unseen` (string, always present): the primary's main chat's unseen result, as in the Bot list. `""` while it has none or there is no main chat yet.
+- `last_message` (string) and `last_message_at` (string, UTC RFC3339): the newest user or assistant text across the primary's main chat and its channel chats, and when it was written, as in the Bot list. Both are absent while those chats have no such message.
 
 A session id is UTC time `YYYY-MM-DDTHH-MM-SS`, then `_`, then a UUID. Example: `2026-10-14T12-02-00_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b`.
 
