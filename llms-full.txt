@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v1.6.1. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v1.7.0. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -2511,7 +2511,7 @@ A successful body is `application/json`. An error body is `{"error":"<message>",
 - `system_prompt` (string) is the prompt every conversation that runs as the Bot receives (the pinned chats, the chats `/new` set aside and their lanes, and the supervisor; the current Coordinator appends its section). A plain conversation never gets it, configured or not (#2477, docs/bots.md "Plain conversations"). The string is a fixed introduction, then ` Your name is <name>.` when the name is non-empty, then a space and the description when that is non-empty, then a fixed style section. Memory is not part of this string.
 - `chats` (array) is every Bot chat, oldest first. See Chats.
 - `channel_chats` (object) maps a kind (`feishu`, `discord`) to the session id of the chat that kind talks to now. Kinds with no chat yet are absent. `{}` when none are bound.
-- `chat_rotation` and `side_chat_branches` are always true: this Core accepts `POST /v1/bot/chats/{id}/new` and a `from` on `POST /v1/bot/chats`.
+- `chat_rotation` is always true (`POST /v1/bot/chats/{id}/new`). `side_chat_branches` is always false: static turn-branching via `from` on `POST /v1/bot/chats` has been replaced by companion side chats (`POST /v1/sessions` with `observes`), while historical branched side-chat lanes remain listed and usable.
 - `unified_chats` is always true: every conversation is one kind (#2198) and `GET /v1/sessions?all=1` lists them with their role (see the sessions reference, "Unified list"). `chats` stays as before: every Bot chat record, unchanged, for older clients. A chat that holds no role has its own model setting: Core wrote the model it followed there when it lost its role, and a side or parallel chat opened now starts on the Settings default. A chat set aside by `/new` stays its Bot's chat, with the Bot prompt, Bot memory and dispatch tools (#2481, docs/bots.md "Earlier chats"); a side or parallel chat of no Bot chat is a plain conversation (#2477): none of them.
 - `tasks` (array) is newest first. See Tasks.
 - `projects` (array) is every registered project in the order of `GET /v1/projects`, for a project list next to the Bot's chats: `id`, `name`, `available` (the project's directories can be used now), `running` (one of its open chats, the current Coordinator chat or a project chat without `ended`, holds a live turn), and when set `folderless`, `archived`, `archived_at`, `bot_hidden`, `coordinator_session_id` (the current Coordinator chat, absent until `POST /v1/projects/{project}/coordinator` created it) and `run_state` (as for a chat: the Coordinator chat's when it is not `idle`, else the first open chat's that is not `idle`, else `idle`). `[]` when none are registered.
@@ -2527,7 +2527,7 @@ External-agent provider ids, refused on `PUT /v1/bot`, are `local-codex`, `local
 
 ## Bot list
 
-A Core has a list of Bots. The Bot every other section of this page describes is the **primary** Bot: it always exists, it is first in the list, and it cannot be deleted. `/v1/bot` and its sub-routes are the primary's. The other Bots are **specialists**: each has its own id, name, description (its persona), Bot model and task model, chats and memory file. A specialist's chats are omitted from `GET /v1/sessions` without `all=1` and from the archived list without `all=1`, as the primary's are; `GET /v1/sessions?all=1` lists them with `bot_id` and their role (see the sessions reference, "Unified list"), and `GET /v1/bots/{id}` keeps listing them in `chats`. A specialist's main chat branches side chats (`POST /v1/bot/chats` with `from` naming an entry of it; the record is in the specialist's `chats`), and `POST /v1/bot/chats/{id}/new` on it gives the specialist a fresh main chat; the chat set aside stays the specialist's, `ended`, on the model it ran on as its own setting. `PATCH` and `DELETE /v1/bot/chats/{id}` accept a specialist's side chats too. A plan may belong to a specialist (`bot_id`, see Schedules).
+A Core has a list of Bots. The Bot every other section of this page describes is the **primary** Bot: it always exists, it is first in the list, and it cannot be deleted. `/v1/bot` and its sub-routes are the primary's. The other Bots are **specialists**: each has its own id, name, description (its persona), Bot model and task model, chats and memory file. A specialist's chats are omitted from `GET /v1/sessions` without `all=1` and from the archived list without `all=1`, as the primary's are; `GET /v1/sessions?all=1` lists them with `bot_id` and their role (see the sessions reference, "Unified list"), and `GET /v1/bots/{id}` keeps listing them in `chats`. `POST /v1/bot/chats/{id}/new` on a specialist's main chat gives the specialist a fresh main chat; the chat set aside stays the specialist's, `ended`, on the model it ran on as its own setting. Historical branched side chats remain listed in the specialist's `chats`, and `PATCH` and `DELETE /v1/bot/chats/{id}` still accept them. A plan may belong to a specialist (`bot_id`, see Schedules).
 
 A conversation that is a specialist's chat runs as that specialist: its prompt is a fixed introduction naming the specialist, then a space and the description when non-empty, then the fixed style section; its context carries that specialist's memory, not the primary's, and the owner memory as every conversation does; it runs on the specialist's Bot model, and when that is unset on the Settings default (never on the primary's model: changing the primary's model moves no other Bot), and `PUT /v1/sessions/{id}/settings` there sets or clears the specialist's Bot model (with `target` `task`, its task model). It runs only on configured providers, never on an external agent. A specialist has no background tasks, agenda or supervisor of its own: those stay with the primary. A specialist may have channel apps of its own (see [Channels](#channels)); each talks to its own channel chat of that specialist. Its task model runs the tasks other Bots hand to it and, as a project's lead, the workers it starts.
 
@@ -3147,7 +3147,7 @@ Events: `bot.changed` on success.
 ### POST /v1/bot/chats
 
 Auth: any key
-Effect: Opens a side chat. With `from`, the chat is a lane of the current main chat (or of a project's open chat), sharing history through that message. With `project_id`, the chat is a project's parallel chat: a new empty Bot chat bound to the project like its Coordinator chat (the project's directories, instructions, memory, library and skills, the Bot's prompt and tools, the project's Coordinator model), in its own conversation directory, with `parallel` true. Otherwise the chat is a new empty conversation of its own.
+Effect: Opens an independent Bot chat or a project's parallel chat. With `project_id`, the chat is a project's parallel chat: a new empty Bot chat bound to the project like its Coordinator chat (the project's directories, instructions, memory, library and skills, the Bot's prompt and tools, the project's Coordinator model), in its own conversation directory, with `parallel` true. Otherwise the chat is a new empty conversation of its own. Static turn-branching via `from` is retired (`side_chat_branches` is `false`); sending a non-null `from` is refused with `400` (`turn branching has been replaced by companion side chats` — open companion side chats via `POST /v1/sessions` with `observes` instead).
 
 Request:
 
@@ -3159,19 +3159,9 @@ Request:
 { "project_id": "p_3f1c2a90" }
 ```
 
-```json
-{
-  "title": "Research thread",
-  "from": {
-    "session_id": "2026-10-14T12-02-00_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b",
-    "entry_id": "msg_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b"
-  }
-}
-```
-
 - `title` (string, optional). Trimmed. Omitted or empty, the chat gets the placeholder title `New chat` with `untitled` true, and the owner's first message names it. The body is one JSON object of at most 4096 bytes.
-- `from` (object, optional). Omit it, or send JSON `null`, for an empty side chat. `session_id` must be the current main chat (`main_session_id`), not an earlier main chat, or an open chat of a registered project that is not itself a branch: its current Coordinator chat, a parallel chat, or an earlier Coordinator chat opened again, none of them with `ended`. A branch of a project's chat has that project's `project_id` and works in the project.
-- `project_id` (string, optional). Ignored when `from` is given. A registered project's id; the chat opens as that project's parallel chat. A project without folders gets its library created first. `entry_id` must be non-empty and must be the assistant message that ends a finished turn on the main chat's current path: not inside a turn that is still running, not a turn whose tool call has no result yet, and not a message that is not that final assistant reply.
+- `from` (object, retired). Omit it, or send JSON `null`, for an empty Bot chat or project parallel chat. Any non-null `from` value is rejected with `400`.
+- `project_id` (string, optional). A registered project's id; the chat opens as that project's parallel chat. A project without folders gets its library created first.
 - Other fields are ignored.
 
 Response: `200`
@@ -3183,21 +3173,6 @@ An empty side chat:
   "session_id": "2026-10-14T12-05-00_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b",
   "title": "Research thread",
   "created": "2026-10-14T12:05:00Z"
-}
-```
-
-A branched side chat:
-
-```json
-{
-  "session_id": "2026-10-14T12-02-00_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b~sc_6f1a2b3c4d5e",
-  "title": "Research thread",
-  "created": "2026-10-14T12:05:00Z",
-  "lane": true,
-  "from_entry": "msg_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b",
-  "ready": true,
-  "running": false,
-  "run_state": "idle"
 }
 ```
 
@@ -3216,24 +3191,17 @@ A project's parallel chat opened without a title:
 }
 ```
 
-`session_id` of a branch is the main session id, `~sc_`, and 12 lowercase hex characters.
-
 Errors:
 
 - `400` invalid json. The body is not JSON or is larger than 4096 bytes.
-- `400` a side chat branches from an entry of the Bot main chat or an open chat of a Project
+- `400` `turn branching has been replaced by companion side chats` (when `from` is non-null)
 - `404` project not found (`project_id`)
 - `409` the project's primary directory is missing or cannot be used (`project_id`); nothing is created
-- `400` message `<entry_id>` is not in the main conversation
-- `409` the main chat is busy; try again
-- `409` this turn is still running; branch from an earlier turn
-- `409` this turn has not finished; branch from a finished turn
-- `409` branch from the end of a turn
 - `503` storage unavailable; reconnect and retry
 - `503` Core is moving its data directory; try again when it finishes
-- `500` the chat could not be created. If copying the branched chat's model setting fails after the chat was recorded, the record stays and the next `GET /v1/bot` finishes it.
+- `500` the chat could not be created
 
-Events: an empty side chat or a parallel chat emits `sessions.changed` for the new conversation and `bot.changed`. It does not create the main chat. A branch emits `session.messages` for the new lane and `bot.changed`. A branch that has to create the main chat also emits `sessions.changed` and `bot.changed` for that chat.
+Events: an empty Bot chat or a parallel chat emits `sessions.changed` for the new conversation and `bot.changed`. It does not create the main chat.
 
 ### POST /v1/bot/chats/{id}/new
 
@@ -11576,7 +11544,7 @@ A list row can have `running: true` and `run_state: "paused"`. A leftover receip
 
 ## List rows
 
-`GET /v1/sessions` without `archived=true` returns live rows, newest `modified` first (string order, which is chronological for the timestamp above). Pinned conversations stay in that order; `pinned_at` is only a marker. Bot conversations are omitted (hidden workers' conversations too: see the Bot tasks' `unlisted`), and so is a child conversation whose parent still exists. A side lane is not its own row.
+`GET /v1/sessions` without `archived=true` returns live rows, newest `modified` first (string order, which is chronological for the timestamp above). Pinned conversations stay in that order; `pinned_at` is only a marker. Bot conversations are omitted (hidden workers' conversations too: see the Bot tasks' `unlisted`), and so are a child conversation whose parent still exists and a companion side chat whose observed target conversation still exists (see `observes` below). A side lane is not its own row.
 
 ```json
 {
@@ -11609,6 +11577,8 @@ A list row can have `running: true` and `run_state: "paused"`. A leftover receip
 - `unseen_kind` is omitted when `unseen` is `""`. When present it is `user`, `scheduled`, `bot_task`, `external`, `wake`, `goal`, or `recovery`.
 - `run_reason_code`, on a live list row, is the run state's `reason_code` (as `GET /v1/sessions/{id}/run-state` gives it) while `run_state` is `blocked`, `interrupted` or `paused`; omitted otherwise. `auto_resume_off` marks an interrupted task that waits for the owner instead of resuming by itself.
 - `attention`, on a live list row, is what the conversation waits on the owner for besides approvals and questions: `capped`, `budget_limited`, `usage_limited` or `blocked` (the needs-attention status of the Task the row belongs to: its goal, its loop, or a standalone or Bot Task whose latest attempt ran there; archived Tasks never count), or `quota` (the last run failed at the provider's balance or rate limit and is still unseen; cleared with `unseen`). When several apply: `quota`, `usage_limited`, `budget_limited`, `capped`, `blocked`. `attention_reason` is the Task's reason in plain text (at most 200 characters), omitted when there is none and for `quota`. Both are omitted when nothing applies; older Cores omit them. Core publishes `sessions.changed` for the row when a Task's attention changes without a run ending.
+- `side_chat_count`, on a live top-level row, is the count of live (non-archived) companion side chats observing this conversation; omitted when `0`.
+- `observes`, on a row returned by `GET /v1/sessions?observes=<session_id>` (or an orphaned companion side chat whose target no longer exists), is the target conversation id this companion side chat observes; omitted on ordinary conversations.
 
 `archived=true` (exactly that string; `1`, `True`, and a missing parameter are the live list) returns archived rows, newest `archived_at` first. Bot conversations (every Bot's) and hidden workers' conversations are omitted. Side lanes are not rows.
 
@@ -11616,7 +11586,7 @@ A list row can have `running: true` and `run_state: "paused"`. A leftover receip
 
 `all=1` (exactly that string) selects the unified list (#2198), which a client reads once `GET /v1/bot` says `unified_chats: true`. Every conversation is one kind there; a Bot's main chat, its channel chats and a Project's Coordinator only hold a role. Every Bot's chats are rows, the primary's and the specialists' (`GET /v1/bots`), each with its `bot_id`:
 
-- Rows are every top-level conversation: the pinned chats, the Bot chats `/new` set aside, side and parallel chats, and the owner's conversations. A side chat branched from a listed conversation is a row of its own: its `session_id` is `<base>~<lane>`, it has no `first_message` or `message_count`, and its `modified` is its creation or its latest run's end. Rows stay newest `modified` first. Omitted: the supervisor's sessions, the Bot's hidden workers, and a child (a subagent's conversation, or one the Bot opened for a task) whose parent still exists. A child whose parent is gone is a row. A conversation the Bot only sent to is the owner's and is a row.
+- Rows are every top-level conversation: the pinned chats, the Bot chats `/new` set aside, side and parallel chats, and the owner's conversations. A historical side chat branched from a listed conversation is a row of its own: its `session_id` is `<base>~<lane>`, it has no `first_message` or `message_count`, and its `modified` is its creation or its latest run's end. Rows stay newest `modified` first. Omitted: the supervisor's sessions, the Bot's hidden workers, a companion side chat whose observed target conversation still exists (query `observes=<session_id>` to list a conversation's companion side chats), and a child (a subagent's conversation, or one the Bot opened for a task) whose parent still exists. A child whose parent is gone is a row. A conversation the Bot only sent to is the owner's and is a row.
 - `parent=<session_id>` lists that conversation's children instead: its subagents' conversations, and the conversations and hidden workers the Bot opened for tasks it started (the supervisor's under the main chat). With `parent` the list is unified whether or not `all=1` is sent.
 - `archived=true` with `all=1` lists the archived rows (the archived row shape plus `bot_id`) with the same rules, the former Bot chats and the specialists' archived chats included.
 - A row has these extra fields, all omitted when empty:
@@ -11838,13 +11808,14 @@ Codex, Grok, pi, Claude, Cursor, and dsh can own a conversation. Their provider 
 ### GET /v1/sessions
 
 Auth: any key
-Effect: Lists the caller's user's conversations. The live list is the default. `archived=true` lists archived conversations instead.
+Effect: Lists the caller's user's conversations. The live list is the default. `archived=true` lists archived conversations instead. `observes=<session_id>` lists the live companion side chats observing one target conversation, oldest creation time first.
 
 Query:
 
-- `archived` (string). Exactly `true` selects the archived list. Any other value, including omitted, selects the live list.
+- `archived` (string). Exactly `true` selects the archived list (when `observes` is omitted). Any other value, including omitted, selects the live list.
 - `all` (string). Exactly `1` selects the [unified list](#unified-list).
 - `parent` (string). A conversation id: its children, in the unified list.
+- `observes` (string). A conversation id owned by the caller's user: returns all live (non-archived) companion side chats observing that conversation, sorted oldest creation time first (chronological tab order), each carrying `observes` and its live run state.
 
 Request: no body.
 
@@ -11854,10 +11825,11 @@ Response: `200`
 { "sessions": [] }
 ```
 
-`sessions` is the live rows or the archived rows above. An empty list is `[]`.
+`sessions` is the live rows, the observed companion side-chat rows, or the archived rows above. An empty list is `[]`.
 
 Errors:
 
+- `404` `session not found` (when `observes` names a conversation that does not exist or belongs to another user)
 - `500` the list could not be read
 
 Events: none.
@@ -11865,24 +11837,47 @@ Events: none.
 ### POST /v1/sessions
 
 Auth: any key
-Effect: Creates an empty main conversation owned by the caller's user and stores the Core default context mode (`window` only when that default is exactly `window`, otherwise `summary`). The body is not read.
+Effect: Creates an empty main conversation owned by the caller's user and stores the Core default context mode (`window` only when that default is exactly `window`, otherwise `summary`). When `observes` is given, links the new conversation as a read-only companion side chat observing that target conversation and copies the target's workspace directories without transferring git worktree ownership. Companion side chats always run on a native provider model with read-only tools and receive an ephemeral live snapshot of the observed conversation (committed turns plus any unsaved in-flight streaming state) on each turn.
 
-Request: no body.
+Request: optional JSON object (at most 4096 bytes); an empty body is accepted.
 
-A body, if sent, is ignored.
+```json
+{
+  "observes": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789",
+  "title": "Side question"
+}
+```
+
+- `observes` (string, optional). Trimmed. Target conversation id owned by the caller's user to observe as a companion side chat. Must not itself be a companion side chat.
+- `title` (string, optional). Normalized like `PATCH /v1/sessions/{id}` (at most 100 characters); omitted or empty leaves the title unset.
 
 Response: `200`
+
+Without `observes`:
 
 ```json
 { "session_id": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789" }
 ```
 
+With `observes`:
+
+```json
+{
+  "session_id": "2026-10-14T12-08-00_7c8d9e0f-1a2b-3c4d-5e6f-708192a3b4c5",
+  "observes": "2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789"
+}
+```
+
 Errors:
 
+- `400` `invalid json`
+- `400` `title is too long (100 characters at most)`
+- `400` `cannot observe another side chat`
 - `403` the credential has no user (a key whose record cannot be read)
-- `500` the conversation could not be created. If the context mode cannot be stored, the new conversation is removed.
+- `404` `session not found` (`observes` does not exist or belongs to another user)
+- `500` the conversation could not be created. If storing the context mode, companion link, or title fails, the new conversation is removed.
 
-Events: `sessions.changed`. If storing the context mode fails, the removed conversation is announced the same way.
+Events: `sessions.changed` for the new conversation, and also `sessions.changed` for the observed target conversation when `observes` is set (so `side_chat_count` updates live).
 
 ### GET /v1/sessions/{id}
 
@@ -11913,7 +11908,7 @@ Response: `200`, or `304 Not Modified` with an empty body when `If-None-Match` m
 }
 ```
 
-`records` is the selected window of the timeline above (the full timeline when `tail` and `before` are omitted), including context records the list skips. `has_more` is `true` when earlier records exist before `records[0]`, and `false` otherwise. `next_before` is present only when `has_more` is `true` and gives the message `id` to pass as `before` to load the preceding page. `total_records` is the total number of records on the lane's full path. On a side lane, each returned record keeps its `shared` flag and `branch` is always computed from the full lane path (`shared_count` counts the full shared prefix even when a page starts after it). `running` is true if a run slot existed before the read or still exists after it. Optional fields, when present, are `next_before`, `history_cursor`, `title`, `branch`, `origin`, `parent_session`, `executor_model`, `executor_options`, `cwd`, `cwd_kind`, and `workspace`, as specified above. `worker_project_id` is present when the conversation is a worker of a project: a Bot task's conversation (a hidden worker or a visible task, not an adopted conversation) or a standalone Task's attempt, the ones `GET /v1/projects/{project}/activity` lists for that project. A conversation that is only bound to the project (`workspace.project_id`) does not have it.
+`records` is the selected window of the timeline above (the full timeline when `tail` and `before` are omitted), including context records the list skips. `has_more` is `true` when earlier records exist before `records[0]`, and `false` otherwise. `next_before` is present only when `has_more` is `true` and gives the message `id` to pass as `before` to load the preceding page. `total_records` is the total number of records on the lane's full path. On a side lane, each returned record keeps its `shared` flag and `branch` is always computed from the full lane path (`shared_count` counts the full shared prefix even when a page starts after it). `running` is true if a run slot existed before the read or still exists after it. Optional fields, when present, are `next_before`, `history_cursor`, `title`, `observes` (the target conversation id when this conversation is a companion side chat), `branch`, `origin`, `parent_session`, `executor_model`, `executor_options`, `cwd`, `cwd_kind`, and `workspace`, as specified above. `worker_project_id` is present when the conversation is a worker of a project: a Bot task's conversation (a hidden worker or a visible task, not an adopted conversation) or a standalone Task's attempt, the ones `GET /v1/projects/{project}/activity` lists for that project. A conversation that is only bound to the project (`workspace.project_id`) does not have it.
 
 Errors:
 
@@ -12008,7 +12003,7 @@ Events: `sessions.changed` when a non-Bot title actually changes. The same title
 ### DELETE /v1/sessions/{id}
 
 Auth: any key
-Effect: Deletes a main conversation and the files kept for it. A lane handle closes that lane only: its rows leave the open path, and the conversation and its other lanes stay. Closing a lane is refused while that lane's run slot is held. Deleting the whole conversation is refused while a lane is running or still has a task, and while Bot side chats branched from it still exist.
+Effect: Deletes a main conversation and the files kept for it, cancelling and deleting any companion side chats that observe it. Deleting a companion side chat removes only that side chat (never the observed target conversation or its git worktree). A lane handle closes that lane only: its rows leave the open path, and the conversation and its other lanes stay. Closing a lane is refused while that lane's run slot is held. Deleting the whole conversation is refused while a lane is running or still has a task, and while Bot side chats branched from it still exist.
 
 Path: `id` session id or lane handle.
 
@@ -12033,7 +12028,7 @@ Errors:
 - `409` the conversation is a project's current Coordinator chat (`POST /v1/bot/chats/{id}/new` sets it aside first)
 - `500` the conversation could not be removed. `Cannot remove conversation images` means the conversation itself is already gone and only its images could not be removed. A failure before removal leaves the conversation in place.
 
-Events: deleting a main conversation publishes `sessions.changed`, and also `bot.changed` when the id is a Bot chat. Closing a lane publishes `session.messages` and `sessions.changed`, and also `bot.changed` when this Core keeps Bot state, even if the lane was not a Bot chat. `bot.changed` has no `session_id`.
+Events: deleting a main conversation publishes `sessions.changed` (and `sessions.changed` for its observed target conversation when the deleted conversation was a companion side chat, or for each companion side chat removed alongside a deleted target conversation), and also `bot.changed` when the id is a Bot chat. Closing a lane publishes `session.messages` and `sessions.changed`, and also `bot.changed` when this Core keeps Bot state, even if the lane was not a Bot chat. `bot.changed` has no `session_id`.
 
 ### POST /v1/sessions/{id}/archive
 
@@ -16618,7 +16613,7 @@ Every stored frame's `data` is one JSON object with a `type`. The opening frame 
 - `ts` is UTC `YYYY-MM-DDTHH:MM:SS.mmmZ`.
 - `message.role` is `user`, `assistant`, or `tool_result`.
 - A user message is `role`, `content`, and optionally `provider_history` (`scope`, `output`, optional `memory_version`).
-- An assistant message adds `stop_reason`, `usage`, and `error_message` (`null` when there is none). Optional: `failure`, `provider_history`, `duration_ms`, `kind` (`compaction_summary`, `stopped`, `truncated`, `failed_attempt`), `fallback`.
+- An assistant message adds `stop_reason`, `usage`, and `error_message` (`null` when there is none). Optional: `failure`, `provider_history`, `duration_ms`, `kind` (`compaction_summary`, `stopped`, `truncated`, `degenerate`, `malformed_tool_call`, `failed_attempt`), `fallback`.
 - A tool result message is `role`, `tool_call_id`, `tool_name`, `content`, `is_error`, optional `details`, and optional `adjusted_input` (the arguments that ran when a BeforeTool hook rewrote them; show these on the tool row instead of the `tool_use` input).
 - `content` items are tagged by `type`: `text` (`text`, optional `input_reference`), `image` (`data`, `mime_type`), `thinking` (`thinking`, `signature`), `redacted_thinking` (`data`), `tool_use` (`id`, `name`, `input` which is `null` when empty), `tool_result` (`tool_use_id`, `content`). Tool content is `text` plus `text`, or `image` plus `data` and `mime_type`.
 - `usage` is `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, and optional `cache_usage_reported`.
@@ -16626,7 +16621,7 @@ Every stored frame's `data` is one JSON object with a `type`. The opening frame 
 - `shared` is `true` on rows a side lane shares with the main conversation. Omitted otherwise.
 - `metadata`, when present, may include `skill` (`name`), `authorId`, `authorParticipantId`, `targetParticipantIds`, `dispatchId`, `backgroundTrigger` (`kind`, `triggerId`, optional `label`), `internalMessage`, `contextEpoch`, `contextUpdateKey`, `importedFrom` (`terminal` when the row was copied from a terminal session), `source` (`bot`, `schedule`, `peer`, or `plugin:<name>`), `targetSessionId` (the conversation a Bot notice is about), and `report` (`kind`, optional `step`, `title`, `conversation_title`, and `needs_decision` for Core-written system reports and peer questions). `internalMessage` is `subAgentCompletion`, `turnAborted`, `dateStampReminder`, `goalContinuation`, `contextUpdate`, `coreMessage`, or `botTaskResult`.
 
-`stop_reason` on an assistant message is `end_turn`, `tool_use`, `max_tokens`, `error`, or `aborted`. `failure`, when an error string is present, is `{ "code", "message", "http_status", "details" }`. `http_status` and `details` are omitted when empty. `code` is a safe classification such as `request_failed`, `rate_limited`, `timeout`, or `connection_failed`.
+`stop_reason` on an assistant message is `end_turn`, `tool_use`, `max_tokens`, `error`, `aborted`, or one Core sets itself: `degenerate` (the reply fell into a repetition loop) or `malformed_tool_call` (the reply ended in tool-call markup the provider did not parse). A reply with kind `degenerate` or `malformed_tool_call` was not run; a client should not show a `malformed_tool_call` reply's text as the answer. `failure`, when an error string is present, is `{ "code", "message", "http_status", "details" }`. `http_status` and `details` are omitted when empty. `code` is a safe classification such as `request_failed`, `rate_limited`, `timeout`, or `connection_failed`.
 
 ### run_snapshot
 
@@ -17361,6 +17356,17 @@ Each entry:
 
     - What changed (endpoint, field or event).
       Migration: what a client must do.
+
+## api_version 10 (unreleased)
+
+- `GET /v1/bot` now reports `side_chat_branches: false`, and `POST /v1/bot/chats`
+  with a non-null `from` object now answers `400` (`turn branching has been
+  replaced by companion side chats`). Existing branched side-chat lanes remain
+  readable, listed, and deletable.
+  Migration: stop offering per-message turn branching through `POST /v1/bot/chats`
+  with `from`; open companion observer side chats through `POST /v1/sessions`
+  with `observes` instead, and list a conversation's companion side chats with
+  `GET /v1/sessions?observes=<session_id>`.
 
 ## api_version 9 (unreleased)
 

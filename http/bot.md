@@ -21,7 +21,7 @@ A successful body is `application/json`. An error body is `{"error":"<message>",
 - `system_prompt` (string) is the prompt every conversation that runs as the Bot receives (the pinned chats, the chats `/new` set aside and their lanes, and the supervisor; the current Coordinator appends its section). A plain conversation never gets it, configured or not (#2477, docs/bots.md "Plain conversations"). The string is a fixed introduction, then ` Your name is <name>.` when the name is non-empty, then a space and the description when that is non-empty, then a fixed style section. Memory is not part of this string.
 - `chats` (array) is every Bot chat, oldest first. See Chats.
 - `channel_chats` (object) maps a kind (`feishu`, `discord`) to the session id of the chat that kind talks to now. Kinds with no chat yet are absent. `{}` when none are bound.
-- `chat_rotation` and `side_chat_branches` are always true: this Core accepts `POST /v1/bot/chats/{id}/new` and a `from` on `POST /v1/bot/chats`.
+- `chat_rotation` is always true (`POST /v1/bot/chats/{id}/new`). `side_chat_branches` is always false: static turn-branching via `from` on `POST /v1/bot/chats` has been replaced by companion side chats (`POST /v1/sessions` with `observes`), while historical branched side-chat lanes remain listed and usable.
 - `unified_chats` is always true: every conversation is one kind (#2198) and `GET /v1/sessions?all=1` lists them with their role (see the sessions reference, "Unified list"). `chats` stays as before: every Bot chat record, unchanged, for older clients. A chat that holds no role has its own model setting: Core wrote the model it followed there when it lost its role, and a side or parallel chat opened now starts on the Settings default. A chat set aside by `/new` stays its Bot's chat, with the Bot prompt, Bot memory and dispatch tools (#2481, docs/bots.md "Earlier chats"); a side or parallel chat of no Bot chat is a plain conversation (#2477): none of them.
 - `tasks` (array) is newest first. See Tasks.
 - `projects` (array) is every registered project in the order of `GET /v1/projects`, for a project list next to the Bot's chats: `id`, `name`, `available` (the project's directories can be used now), `running` (one of its open chats, the current Coordinator chat or a project chat without `ended`, holds a live turn), and when set `folderless`, `archived`, `archived_at`, `bot_hidden`, `coordinator_session_id` (the current Coordinator chat, absent until `POST /v1/projects/{project}/coordinator` created it) and `run_state` (as for a chat: the Coordinator chat's when it is not `idle`, else the first open chat's that is not `idle`, else `idle`). `[]` when none are registered.
@@ -37,7 +37,7 @@ External-agent provider ids, refused on `PUT /v1/bot`, are `local-codex`, `local
 
 ## Bot list
 
-A Core has a list of Bots. The Bot every other section of this page describes is the **primary** Bot: it always exists, it is first in the list, and it cannot be deleted. `/v1/bot` and its sub-routes are the primary's. The other Bots are **specialists**: each has its own id, name, description (its persona), Bot model and task model, chats and memory file. A specialist's chats are omitted from `GET /v1/sessions` without `all=1` and from the archived list without `all=1`, as the primary's are; `GET /v1/sessions?all=1` lists them with `bot_id` and their role (see the sessions reference, "Unified list"), and `GET /v1/bots/{id}` keeps listing them in `chats`. A specialist's main chat branches side chats (`POST /v1/bot/chats` with `from` naming an entry of it; the record is in the specialist's `chats`), and `POST /v1/bot/chats/{id}/new` on it gives the specialist a fresh main chat; the chat set aside stays the specialist's, `ended`, on the model it ran on as its own setting. `PATCH` and `DELETE /v1/bot/chats/{id}` accept a specialist's side chats too. A plan may belong to a specialist (`bot_id`, see Schedules).
+A Core has a list of Bots. The Bot every other section of this page describes is the **primary** Bot: it always exists, it is first in the list, and it cannot be deleted. `/v1/bot` and its sub-routes are the primary's. The other Bots are **specialists**: each has its own id, name, description (its persona), Bot model and task model, chats and memory file. A specialist's chats are omitted from `GET /v1/sessions` without `all=1` and from the archived list without `all=1`, as the primary's are; `GET /v1/sessions?all=1` lists them with `bot_id` and their role (see the sessions reference, "Unified list"), and `GET /v1/bots/{id}` keeps listing them in `chats`. `POST /v1/bot/chats/{id}/new` on a specialist's main chat gives the specialist a fresh main chat; the chat set aside stays the specialist's, `ended`, on the model it ran on as its own setting. Historical branched side chats remain listed in the specialist's `chats`, and `PATCH` and `DELETE /v1/bot/chats/{id}` still accept them. A plan may belong to a specialist (`bot_id`, see Schedules).
 
 A conversation that is a specialist's chat runs as that specialist: its prompt is a fixed introduction naming the specialist, then a space and the description when non-empty, then the fixed style section; its context carries that specialist's memory, not the primary's, and the owner memory as every conversation does; it runs on the specialist's Bot model, and when that is unset on the Settings default (never on the primary's model: changing the primary's model moves no other Bot), and `PUT /v1/sessions/{id}/settings` there sets or clears the specialist's Bot model (with `target` `task`, its task model). It runs only on configured providers, never on an external agent. A specialist has no background tasks, agenda or supervisor of its own: those stay with the primary. A specialist may have channel apps of its own (see [Channels](#channels)); each talks to its own channel chat of that specialist. Its task model runs the tasks other Bots hand to it and, as a project's lead, the workers it starts.
 
@@ -657,7 +657,7 @@ Events: `bot.changed` on success.
 ### POST /v1/bot/chats
 
 Auth: any key
-Effect: Opens a side chat. With `from`, the chat is a lane of the current main chat (or of a project's open chat), sharing history through that message. With `project_id`, the chat is a project's parallel chat: a new empty Bot chat bound to the project like its Coordinator chat (the project's directories, instructions, memory, library and skills, the Bot's prompt and tools, the project's Coordinator model), in its own conversation directory, with `parallel` true. Otherwise the chat is a new empty conversation of its own.
+Effect: Opens an independent Bot chat or a project's parallel chat. With `project_id`, the chat is a project's parallel chat: a new empty Bot chat bound to the project like its Coordinator chat (the project's directories, instructions, memory, library and skills, the Bot's prompt and tools, the project's Coordinator model), in its own conversation directory, with `parallel` true. Otherwise the chat is a new empty conversation of its own. Static turn-branching via `from` is retired (`side_chat_branches` is `false`); sending a non-null `from` is refused with `400` (`turn branching has been replaced by companion side chats` — open companion side chats via `POST /v1/sessions` with `observes` instead).
 
 Request:
 
@@ -669,19 +669,9 @@ Request:
 { "project_id": "p_3f1c2a90" }
 ```
 
-```json
-{
-  "title": "Research thread",
-  "from": {
-    "session_id": "2026-10-14T12-02-00_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b",
-    "entry_id": "msg_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b"
-  }
-}
-```
-
 - `title` (string, optional). Trimmed. Omitted or empty, the chat gets the placeholder title `New chat` with `untitled` true, and the owner's first message names it. The body is one JSON object of at most 4096 bytes.
-- `from` (object, optional). Omit it, or send JSON `null`, for an empty side chat. `session_id` must be the current main chat (`main_session_id`), not an earlier main chat, or an open chat of a registered project that is not itself a branch: its current Coordinator chat, a parallel chat, or an earlier Coordinator chat opened again, none of them with `ended`. A branch of a project's chat has that project's `project_id` and works in the project.
-- `project_id` (string, optional). Ignored when `from` is given. A registered project's id; the chat opens as that project's parallel chat. A project without folders gets its library created first. `entry_id` must be non-empty and must be the assistant message that ends a finished turn on the main chat's current path: not inside a turn that is still running, not a turn whose tool call has no result yet, and not a message that is not that final assistant reply.
+- `from` (object, retired). Omit it, or send JSON `null`, for an empty Bot chat or project parallel chat. Any non-null `from` value is rejected with `400`.
+- `project_id` (string, optional). A registered project's id; the chat opens as that project's parallel chat. A project without folders gets its library created first.
 - Other fields are ignored.
 
 Response: `200`
@@ -693,21 +683,6 @@ An empty side chat:
   "session_id": "2026-10-14T12-05-00_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b",
   "title": "Research thread",
   "created": "2026-10-14T12:05:00Z"
-}
-```
-
-A branched side chat:
-
-```json
-{
-  "session_id": "2026-10-14T12-02-00_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b~sc_6f1a2b3c4d5e",
-  "title": "Research thread",
-  "created": "2026-10-14T12:05:00Z",
-  "lane": true,
-  "from_entry": "msg_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b",
-  "ready": true,
-  "running": false,
-  "run_state": "idle"
 }
 ```
 
@@ -726,24 +701,17 @@ A project's parallel chat opened without a title:
 }
 ```
 
-`session_id` of a branch is the main session id, `~sc_`, and 12 lowercase hex characters.
-
 Errors:
 
 - `400` invalid json. The body is not JSON or is larger than 4096 bytes.
-- `400` a side chat branches from an entry of the Bot main chat or an open chat of a Project
+- `400` `turn branching has been replaced by companion side chats` (when `from` is non-null)
 - `404` project not found (`project_id`)
 - `409` the project's primary directory is missing or cannot be used (`project_id`); nothing is created
-- `400` message `<entry_id>` is not in the main conversation
-- `409` the main chat is busy; try again
-- `409` this turn is still running; branch from an earlier turn
-- `409` this turn has not finished; branch from a finished turn
-- `409` branch from the end of a turn
 - `503` storage unavailable; reconnect and retry
 - `503` Core is moving its data directory; try again when it finishes
-- `500` the chat could not be created. If copying the branched chat's model setting fails after the chat was recorded, the record stays and the next `GET /v1/bot` finishes it.
+- `500` the chat could not be created
 
-Events: an empty side chat or a parallel chat emits `sessions.changed` for the new conversation and `bot.changed`. It does not create the main chat. A branch emits `session.messages` for the new lane and `bot.changed`. A branch that has to create the main chat also emits `sessions.changed` and `bot.changed` for that chat.
+Events: an empty Bot chat or a parallel chat emits `sessions.changed` for the new conversation and `bot.changed`. It does not create the main chat.
 
 ### POST /v1/bot/chats/{id}/new
 

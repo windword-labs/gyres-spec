@@ -470,7 +470,7 @@ Every stored frame's `data` is one JSON object with a `type`. The opening frame 
 - `ts` is UTC `YYYY-MM-DDTHH:MM:SS.mmmZ`.
 - `message.role` is `user`, `assistant`, or `tool_result`.
 - A user message is `role`, `content`, and optionally `provider_history` (`scope`, `output`, optional `memory_version`).
-- An assistant message adds `stop_reason`, `usage`, and `error_message` (`null` when there is none). Optional: `failure`, `provider_history`, `duration_ms`, `kind` (`compaction_summary`, `stopped`, `truncated`, `failed_attempt`), `fallback`.
+- An assistant message adds `stop_reason`, `usage`, and `error_message` (`null` when there is none). Optional: `failure`, `provider_history`, `duration_ms`, `kind` (`compaction_summary`, `stopped`, `truncated`, `degenerate`, `malformed_tool_call`, `failed_attempt`), `fallback`.
 - A tool result message is `role`, `tool_call_id`, `tool_name`, `content`, `is_error`, optional `details`, and optional `adjusted_input` (the arguments that ran when a BeforeTool hook rewrote them; show these on the tool row instead of the `tool_use` input).
 - `content` items are tagged by `type`: `text` (`text`, optional `input_reference`), `image` (`data`, `mime_type`), `thinking` (`thinking`, `signature`), `redacted_thinking` (`data`), `tool_use` (`id`, `name`, `input` which is `null` when empty), `tool_result` (`tool_use_id`, `content`). Tool content is `text` plus `text`, or `image` plus `data` and `mime_type`.
 - `usage` is `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, and optional `cache_usage_reported`.
@@ -478,7 +478,7 @@ Every stored frame's `data` is one JSON object with a `type`. The opening frame 
 - `shared` is `true` on rows a side lane shares with the main conversation. Omitted otherwise.
 - `metadata`, when present, may include `skill` (`name`), `authorId`, `authorParticipantId`, `targetParticipantIds`, `dispatchId`, `backgroundTrigger` (`kind`, `triggerId`, optional `label`), `internalMessage`, `contextEpoch`, `contextUpdateKey`, `importedFrom` (`terminal` when the row was copied from a terminal session), `source` (`bot`, `schedule`, `peer`, or `plugin:<name>`), `targetSessionId` (the conversation a Bot notice is about), and `report` (`kind`, optional `step`, `title`, `conversation_title`, and `needs_decision` for Core-written system reports and peer questions). `internalMessage` is `subAgentCompletion`, `turnAborted`, `dateStampReminder`, `goalContinuation`, `contextUpdate`, `coreMessage`, or `botTaskResult`.
 
-`stop_reason` on an assistant message is `end_turn`, `tool_use`, `max_tokens`, `error`, or `aborted`. `failure`, when an error string is present, is `{ "code", "message", "http_status", "details" }`. `http_status` and `details` are omitted when empty. `code` is a safe classification such as `request_failed`, `rate_limited`, `timeout`, or `connection_failed`.
+`stop_reason` on an assistant message is `end_turn`, `tool_use`, `max_tokens`, `error`, `aborted`, or one Core sets itself: `degenerate` (the reply fell into a repetition loop) or `malformed_tool_call` (the reply ended in tool-call markup the provider did not parse). A reply with kind `degenerate` or `malformed_tool_call` was not run; a client should not show a `malformed_tool_call` reply's text as the answer. `failure`, when an error string is present, is `{ "code", "message", "http_status", "details" }`. `http_status` and `details` are omitted when empty. `code` is a safe classification such as `request_failed`, `rate_limited`, `timeout`, or `connection_failed`.
 
 ### run_snapshot
 

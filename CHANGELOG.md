@@ -16,6 +16,17 @@ Each entry:
     - What changed (endpoint, field or event).
       Migration: what a client must do.
 
+## api_version 10 (unreleased)
+
+- `GET /v1/bot` now reports `side_chat_branches: false`, and `POST /v1/bot/chats`
+  with a non-null `from` object now answers `400` (`turn branching has been
+  replaced by companion side chats`). Existing branched side-chat lanes remain
+  readable, listed, and deletable.
+  Migration: stop offering per-message turn branching through `POST /v1/bot/chats`
+  with `from`; open companion observer side chats through `POST /v1/sessions`
+  with `observes` instead, and list a conversation's companion side chats with
+  `GET /v1/sessions?observes=<session_id>`.
+
 ## api_version 9 (unreleased)
 
 - The external artifact integration endpoints (`GET /v1/open-artifact/status`,
