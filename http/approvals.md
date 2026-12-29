@@ -50,6 +50,22 @@ A denylist hit, a Bot with no local directory access, an unattended run, a turn 
 
 A request's `dir_policy` has the same fields (always `not_in_allowlist`). Its `resource` names the directory too, so a client that does not know `dir_policy` still shows what approving does. A `denied` or `none` refusal can only be changed in the Bot's directory settings.
 
+### Device directory protection
+
+Device-level directory protection applies across every conversation on Core (plain chats, Project chats, Bots, subagents, scheduled runs, channels, and external agents). It runs before Bot directory policies, remembered grants, and approval modes (including `allow`). It never opens an approval card or offers an inline bypass: blocked calls fail at once, and only the first user can change rules via `PUT /v1/protected-paths`.
+
+Each rule has a `level` of `no_access` (blocks reads, writes, and shell access; parent-directory traversal in `glob`, `grep`, and workspace file search silently skips matching directories and files) or `read_only` (allows reads and read-only inspection commands, blocks writes, edits, and mutating shell commands). When multiple enabled rules match a path, `no_access` wins over `read_only`. Core also enforces an immutable `no_access` floor on its own credential files (`system_paths`).
+
+A blocked tool result (`tool_end` and the stored transcript) has `is_error` true, the refusal text in `content`, and `details.protected_path`:
+
+```json
+{"path": "/home/alice/.ssh/id_ed25519", "rule": "~/.ssh", "level": "no_access"}
+```
+
+- `path` is the canonical absolute path compared against the rules (symbolic links resolved).
+- `rule` is the matching rule pattern (or system path).
+- `level` is `no_access` or `read_only`.
+
 ### GET /v1/approvals
 
 Auth: any key
@@ -345,5 +361,76 @@ Errors:
 - `503` approvals are not running
 
 A missing grant does not publish the event. A removed grant publishes once, and each request it expires publishes once more.
+
+Events: `approvals.changed`
+
+### GET /v1/protected-paths
+
+Auth: any key
+Effect: Returns the device-level directory protection rules and Core's immutable self-protection paths. Non-first users receive empty arrays for both fields.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "rules": [
+    {"id": "builtin:ssh", "path": "~/.ssh", "level": "no_access", "enabled": true, "builtin": true},
+    {"id": "builtin:gnupg", "path": "~/.gnupg", "level": "no_access", "enabled": true, "builtin": true},
+    {"id": "builtin:aws", "path": "~/.aws", "level": "no_access", "enabled": true, "builtin": true},
+    {"id": "builtin:kube", "path": "~/.kube", "level": "no_access", "enabled": true, "builtin": true},
+    {"id": "builtin:azure", "path": "~/.azure", "level": "no_access", "enabled": true, "builtin": true},
+    {"id": "builtin:gcloud", "path": "~/.config/gcloud", "level": "no_access", "enabled": true, "builtin": true},
+    {"id": "rule-0123456789abcdef", "path": "~/Documents/Private", "level": "read_only", "enabled": true, "builtin": false}
+  ],
+  "system_paths": [
+    "/home/alice/.gyres/local-access-key",
+    "/home/alice/.gyres/access-keys",
+    "/home/alice/.gyres/access-keys.json",
+    "/home/alice/.gyres/desktop-ui-token",
+    "/home/alice/.gyres/tls/secrets.json",
+    "/home/alice/.gyres/plugin-secrets.json"
+  ]
+}
+```
+
+- `rules` holds the built-in credential presets (`builtin` true, always present in fixed order) followed by custom rules (`builtin` false).
+- `level` is `no_access` or `read_only`.
+- `system_paths` lists Core's own credential files and directories that are always enforced as `no_access` and cannot be disabled.
+
+Errors: none.
+
+Events: none.
+
+### PUT /v1/protected-paths
+
+Auth: first user
+Effect: Replaces custom device directory protection rules and updates built-in preset toggles and levels. Built-in presets cannot be deleted or have their `path` changed; any built-in preset omitted from `rules` keeps its currently stored `enabled` and `level`.
+
+Request:
+
+```json
+{
+  "rules": [
+    {"id": "builtin:ssh", "path": "~/.ssh", "level": "no_access", "enabled": true, "builtin": true},
+    {"path": "~/Documents/Private", "level": "read_only", "enabled": true}
+  ]
+}
+```
+
+- `rules` (array, required): built-in updates and up to 128 custom rules.
+- Each entry requires `level` (`no_access` or `read_only`) and `enabled` (boolean). Custom rules require a non-empty `path` without NUL bytes; an empty `id` is assigned `"rule-"` plus 16 lowercase hex characters. Duplicate custom paths are deduplicated.
+- The body is one JSON object of at most 128 KiB.
+
+Response: `200`
+
+Returns the normalized object in the same shape as `GET /v1/protected-paths`.
+
+Errors:
+
+- `400` invalid protected paths payload, empty or NUL-containing path, invalid `level`, or more than 128 custom rules
+- `403` only the first user of this Core can use this
+- `500` storage write failure
 
 Events: `approvals.changed`

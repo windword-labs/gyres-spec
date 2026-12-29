@@ -82,7 +82,8 @@ A list row can have `running: true` and `run_state: "paused"`. A leftover receip
 - `archived=true` with `all=1` lists the archived rows (the archived row shape plus `bot_id`) with the same rules, the former Bot chats and the specialists' archived chats included.
 - A row has these extra fields, all omitted when empty:
   - `role`: `main`, `channel:<kind>` or `coordinator`, the place the chat holds on its Bot (`bot_id`): a specialist's main chat and channel chats have `main` and `channel:<kind>` too, so a client tells the primary's from `bot_id` (the first Bot of `GET /v1/bots`). The primary's `main` only once it is configured (`GET /v1/bot` `configured`): before that, its main chat with messages is a row without a role, and an empty one is not listed. A lead's main chat is `coordinator`;
-  - `bot_id`: the Bot whose chat the row is: its pinned chats, the chats `/new` set aside, a specialist's every chat, and the side chats of these (a side chat: its base's Bot). Omitted for a plain conversation, including a scheduled run's own conversation (the run's `bot_id` is on `GET /v1/schedules`);
+  - `bot_id`: the Bot whose chat the row is: its pinned chats, its parallel threads, the chats `/new` set aside, a specialist's every chat, and the side chats of these (a side chat: its base's Bot). Omitted for a plain conversation, including a scheduled run's own conversation (the run's `bot_id` is on `GET /v1/schedules`);
+  - `thread`: `true` for an active parallel conversation owned by `bot_id` alongside its `main` chat (created via `POST /v1/bots/{id}/chats`, `role` is omitted);
   - `pinned_order`: the primary's chats only: `0` for its main chat, then `1`, `2`, … for its channel chats in kind order;
   - `project_id`: the workspace binding's Project;
   - `parent_session`: the conversation it was opened from;
@@ -457,7 +458,7 @@ Events: none.
 ### PATCH /v1/sessions/{id}
 
 Auth: any key
-Effect: Sets or clears the lane's title. Whitespace is trimmed and each run of whitespace, including newlines, becomes one space. A title longer than 100 Unicode code points is rejected. An empty result clears the title, and the list falls back to `first_message`. A lane handle names that lane's title. A Bot chat is renamed in the Bot's chat list instead, and its title cannot be cleared.
+Effect: Sets or clears the lane's title. Whitespace is trimmed and each run of whitespace, including newlines, becomes one space. A title longer than 100 Unicode code points is rejected. An empty result clears the title, and the list falls back to `first_message`. A lane handle names that lane's title. Any Bot chat (including a Bot's main chat and parallel threads) updates both the conversation title and the Bot's chat list, and its title cannot be cleared.
 
 Path: `id` session id or lane handle.
 
@@ -486,7 +487,6 @@ Errors:
 - `400` title is required
 - `400` title is too long (100 characters at most)
 - `400` a Bot chat needs a title
-- `400` this Bot conversation cannot be renamed
 - `500` the title could not be saved
 
 Events: `sessions.changed` when a non-Bot title actually changes. The same title again publishes nothing. A Bot rename always publishes `sessions.changed` and `bot.changed` (`bot.changed` has no `session_id`).
@@ -494,7 +494,7 @@ Events: `sessions.changed` when a non-Bot title actually changes. The same title
 ### DELETE /v1/sessions/{id}
 
 Auth: any key
-Effect: Deletes a main conversation and the files kept for it, cancelling and deleting any companion side chats that observe it. Deleting a companion side chat removes only that side chat (never the observed target conversation or its git worktree). A lane handle closes that lane only: its rows leave the open path, and the conversation and its other lanes stay. Closing a lane is refused while that lane's run slot is held. Deleting the whole conversation is refused while a lane is running or still has a task, and while Bot side chats branched from it still exist.
+Effect: Deletes a main conversation and the files kept for it, cancelling and deleting any companion side chats that observe it. Deleting a companion side chat removes only that side chat (never the observed target conversation or its git worktree). A lane handle closes that lane only: its rows leave the open path, and the conversation and its other lanes stay. Closing a lane is refused while that lane's run slot is held. Deleting the whole conversation is refused while a lane is running or still has a task, while Bot side chats branched from it still exist, or when it is a configured Bot's sole active main chat (when another live unarchived active parallel thread exists for that Bot, the first such thread is promoted to `main_session_id` before deleting the old chat).
 
 Path: `id` session id or lane handle.
 

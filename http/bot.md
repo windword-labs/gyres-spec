@@ -83,6 +83,7 @@ Each chat:
 - `ended` (string, UTC `YYYY-MM-DDTHH:MM:SSZ`) is present after `/new` moved the main-chat pointer, the kind's binding or the project's Coordinator pointer off this chat, or after `PATCH /v1/bot/chats/{id}` closed a project's chat. The chat stays listed and usable; closing it with `closed: false` clears `ended`.
 - `project_id` (string) is present on a project's Coordinator chat, on one `/new` set aside, on a project's parallel chat, and on a side chat branched from any of them. The project's current Coordinator chat is the `coordinator_session_id` in `projects`, not the absence of `ended`. A Coordinator chat's `title` is the project's name.
 - `parallel` (bool) is present only when true: a project's chat opened next to its Coordinator chat (`POST /v1/bot/chats` with `project_id`). It is never a Coordinator chat and keeps its own `title`. A client shows a project's open chats (no `ended`) as tabs next to its Coordinator chat and the others as its closed chats.
+- `thread` (bool) is present only when true: an active parallel conversation owned by this Bot (`POST /v1/bots/{id}/chats`), running with the Bot's full identity, memory, model, directory policy, and tool permissions alongside its `main_session_id`.
 - `untitled` (bool) is present only when true: the chat was opened without a title and `title` is the placeholder `New chat`. The owner's first message in the chat (`POST /v1/sessions/{id}/turns`) replaces it with that message's first line, shortened, and clears `untitled`; so does a rename.
 - `running` (bool) is true while a live turn holds the chat, including while that turn is `paused` or `pausing`.
 - `run_state` (string) while a live turn holds the chat is `running`, `pausing`, `paused`, or `waiting_children` (`running` that is waiting on child runs). When nothing is live but a task is still pending, it is the pending task's state as [`GET /v1/sessions/{id}/run-state`](runs.md#get-v1sessionsidrun-state) derives it: `paused`, `interrupted`, or `blocked`. Otherwise `idle`.
@@ -603,6 +604,42 @@ Errors:
 
 Events: `bot.changed`, `sessions.changed`.
 
+### POST /v1/bots/{id}/chats
+
+Auth: any key (first user)
+Effect: Opens a new parallel conversation belonging to Bot `id` (primary or specialist) alongside its `main_session_id`. Ensures the Bot's `main_session_id` exists first. The new conversation runs with the Bot's full identity, memory, model, directory policy, and tool permissions, while `main_session_id` and `channel_chats` remain the pinned slots for incoming channel messages, cross-Bot `bot_send`, and fallback notices.
+
+Path: `id` a Bot id from `GET /v1/bots`.
+
+Request: optional JSON object of at most 4096 bytes (an empty body or `{}` is allowed).
+
+```json
+{ "title": "Release checklist" }
+```
+
+- `title` (string, optional). Trimmed and whitespace-collapsed, at most 100 characters. When omitted or empty, the chat gets the placeholder title `New chat` with `untitled: true`, and the owner's first message automatically names it.
+
+Response: `201` the new chat object with `thread: true`, `running: false`, and `run_state: "idle"`.
+
+```json
+{
+  "session_id": "2026-10-14T12-08-00_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b",
+  "title": "Release checklist",
+  "created": "2026-10-14T12:08:00Z",
+  "thread": true,
+  "running": false,
+  "run_state": "idle"
+}
+```
+
+Errors:
+
+- `400` invalid json or title longer than 100 characters
+- `404` bot not found
+- `500` the Bot list or state file cannot be used, or the chat could not be created
+
+Events: `bot.changed` and `sessions.changed`.
+
 ### GET /v1/bots/{id}/memory
 
 Auth: any key
@@ -763,7 +800,7 @@ Request:
 ```
 
 - `closed` (boolean, optional). Only a chat with `project_id` can be closed or opened again. Closing a chat that is already closed, or opening one that is open, changes nothing.
-- `title` (string, optional). Whitespace is collapsed; 1 to 100 characters. The current main chat cannot be renamed.
+- `title` (string, optional). Whitespace is collapsed; 1 to 100 characters. Any Bot chat, including the current main chat and parallel threads, can be renamed.
 - At least one of the two is required. The body is one JSON object of at most 4096 bytes.
 
 Response: `200` the chat as `chats` lists it.
@@ -785,7 +822,6 @@ Errors:
 
 - `400` closed or title is required. Also for a body that is not JSON or is larger than 4096 bytes.
 - `400` a Bot chat needs a title of at most 100 characters
-- `400` the main chat cannot be renamed
 - `400` only a Project's chats can be closed or opened again
 - `404` chat not found. The id is not a Bot chat, or its conversation is gone.
 - `409` closing the Bot main chat, a project's current Coordinator chat (`/new` sets that one aside instead), or the chat a channel kind is bound to now
@@ -796,9 +832,9 @@ Events: `bot.changed` on every change; `sessions.changed` for the chat when its 
 ### DELETE /v1/bot/chats/{id}
 
 Auth: any key
-Effect: Deletes a Bot chat other than the current main chat, and drops it from the profile. A branched side chat closes its lane and leaves the main chat's history in place. Deleting the chat a kind is bound to clears that binding; the kind's next message opens a new chat. Undelivered task reports that were aimed at this chat are aimed at the current main chat instead, with no channel reply.
+Effect: Deletes a Bot chat and drops it from the Bot's chat list. A branched side chat closes its lane and leaves the main chat's history in place. Deleting the chat a kind is bound to clears that binding; the kind's next message opens a new chat. Deleting the current main chat of a Bot that has at least one other live, unarchived active parallel thread promotes the first such thread to `main_session_id` before deleting the old chat; deleting a configured Bot's sole active main chat is refused with `409`. Undelivered task reports that were aimed at this chat are aimed at the current main chat instead, with no channel reply.
 
-Path: `id` session id of a chat in `chats`, other than the current main chat.
+Path: `id` session id of a Bot chat.
 
 Request: no body.
 
@@ -810,8 +846,9 @@ Response: `200`
 
 Errors:
 
-- `404` side chat not found. The id is not a Bot chat, or it is the current main chat. Set the main chat aside with `POST /v1/bot/chats/{id}/new` before deleting the earlier one.
+- `404` side chat not found. The id is not a Bot chat, or it is the main chat of an unconfigured primary Bot.
 - `404` session not found. The profile still lists the chat but the conversation is already gone. The next `GET /v1/bot` drops that record.
+- `409` cannot delete the Bot's only active conversation
 - `409` turn already running
 - `409` delete the side chats branched from this chat first: `<titles>`. Titles are comma-separated. This applies to a former main chat that still has branched side chats.
 - `409` this is the Coordinator chat of the Project `"<name>"`; start a new chat with /new, then delete this one

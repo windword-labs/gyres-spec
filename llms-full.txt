@@ -1,6 +1,6 @@
 # Gyres spec (all files)
 
-Generated from windword-labs/gyres-spec at Gyres v1.7.2. Source of each part is marked.
+Generated from windword-labs/gyres-spec at Gyres v1.8.0. Source of each part is marked.
 
 
 <!-- file: README.md -->
@@ -2187,6 +2187,22 @@ A denylist hit, a Bot with no local directory access, an unattended run, a turn 
 
 A request's `dir_policy` has the same fields (always `not_in_allowlist`). Its `resource` names the directory too, so a client that does not know `dir_policy` still shows what approving does. A `denied` or `none` refusal can only be changed in the Bot's directory settings.
 
+### Device directory protection
+
+Device-level directory protection applies across every conversation on Core (plain chats, Project chats, Bots, subagents, scheduled runs, channels, and external agents). It runs before Bot directory policies, remembered grants, and approval modes (including `allow`). It never opens an approval card or offers an inline bypass: blocked calls fail at once, and only the first user can change rules via `PUT /v1/protected-paths`.
+
+Each rule has a `level` of `no_access` (blocks reads, writes, and shell access; parent-directory traversal in `glob`, `grep`, and workspace file search silently skips matching directories and files) or `read_only` (allows reads and read-only inspection commands, blocks writes, edits, and mutating shell commands). When multiple enabled rules match a path, `no_access` wins over `read_only`. Core also enforces an immutable `no_access` floor on its own credential files (`system_paths`).
+
+A blocked tool result (`tool_end` and the stored transcript) has `is_error` true, the refusal text in `content`, and `details.protected_path`:
+
+```json
+{"path": "/home/alice/.ssh/id_ed25519", "rule": "~/.ssh", "level": "no_access"}
+```
+
+- `path` is the canonical absolute path compared against the rules (symbolic links resolved).
+- `rule` is the matching rule pattern (or system path).
+- `level` is `no_access` or `read_only`.
+
 ### GET /v1/approvals
 
 Auth: any key
@@ -2485,6 +2501,77 @@ A missing grant does not publish the event. A removed grant publishes once, and 
 
 Events: `approvals.changed`
 
+### GET /v1/protected-paths
+
+Auth: any key
+Effect: Returns the device-level directory protection rules and Core's immutable self-protection paths. Non-first users receive empty arrays for both fields.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "rules": [
+    {"id": "builtin:ssh", "path": "~/.ssh", "level": "no_access", "enabled": true, "builtin": true},
+    {"id": "builtin:gnupg", "path": "~/.gnupg", "level": "no_access", "enabled": true, "builtin": true},
+    {"id": "builtin:aws", "path": "~/.aws", "level": "no_access", "enabled": true, "builtin": true},
+    {"id": "builtin:kube", "path": "~/.kube", "level": "no_access", "enabled": true, "builtin": true},
+    {"id": "builtin:azure", "path": "~/.azure", "level": "no_access", "enabled": true, "builtin": true},
+    {"id": "builtin:gcloud", "path": "~/.config/gcloud", "level": "no_access", "enabled": true, "builtin": true},
+    {"id": "rule-0123456789abcdef", "path": "~/Documents/Private", "level": "read_only", "enabled": true, "builtin": false}
+  ],
+  "system_paths": [
+    "/home/alice/.gyres/local-access-key",
+    "/home/alice/.gyres/access-keys",
+    "/home/alice/.gyres/access-keys.json",
+    "/home/alice/.gyres/desktop-ui-token",
+    "/home/alice/.gyres/tls/secrets.json",
+    "/home/alice/.gyres/plugin-secrets.json"
+  ]
+}
+```
+
+- `rules` holds the built-in credential presets (`builtin` true, always present in fixed order) followed by custom rules (`builtin` false).
+- `level` is `no_access` or `read_only`.
+- `system_paths` lists Core's own credential files and directories that are always enforced as `no_access` and cannot be disabled.
+
+Errors: none.
+
+Events: none.
+
+### PUT /v1/protected-paths
+
+Auth: first user
+Effect: Replaces custom device directory protection rules and updates built-in preset toggles and levels. Built-in presets cannot be deleted or have their `path` changed; any built-in preset omitted from `rules` keeps its currently stored `enabled` and `level`.
+
+Request:
+
+```json
+{
+  "rules": [
+    {"id": "builtin:ssh", "path": "~/.ssh", "level": "no_access", "enabled": true, "builtin": true},
+    {"path": "~/Documents/Private", "level": "read_only", "enabled": true}
+  ]
+}
+```
+
+- `rules` (array, required): built-in updates and up to 128 custom rules.
+- Each entry requires `level` (`no_access` or `read_only`) and `enabled` (boolean). Custom rules require a non-empty `path` without NUL bytes; an empty `id` is assigned `"rule-"` plus 16 lowercase hex characters. Duplicate custom paths are deduplicated.
+- The body is one JSON object of at most 128 KiB.
+
+Response: `200`
+
+Returns the normalized object in the same shape as `GET /v1/protected-paths`.
+
+Errors:
+
+- `400` invalid protected paths payload, empty or NUL-containing path, invalid `level`, or more than 128 custom rules
+- `403` only the first user of this Core can use this
+- `500` storage write failure
+
+Events: `approvals.changed`
+
 
 <!-- file: http/bot.md -->
 
@@ -2573,6 +2660,7 @@ Each chat:
 - `ended` (string, UTC `YYYY-MM-DDTHH:MM:SSZ`) is present after `/new` moved the main-chat pointer, the kind's binding or the project's Coordinator pointer off this chat, or after `PATCH /v1/bot/chats/{id}` closed a project's chat. The chat stays listed and usable; closing it with `closed: false` clears `ended`.
 - `project_id` (string) is present on a project's Coordinator chat, on one `/new` set aside, on a project's parallel chat, and on a side chat branched from any of them. The project's current Coordinator chat is the `coordinator_session_id` in `projects`, not the absence of `ended`. A Coordinator chat's `title` is the project's name.
 - `parallel` (bool) is present only when true: a project's chat opened next to its Coordinator chat (`POST /v1/bot/chats` with `project_id`). It is never a Coordinator chat and keeps its own `title`. A client shows a project's open chats (no `ended`) as tabs next to its Coordinator chat and the others as its closed chats.
+- `thread` (bool) is present only when true: an active parallel conversation owned by this Bot (`POST /v1/bots/{id}/chats`), running with the Bot's full identity, memory, model, directory policy, and tool permissions alongside its `main_session_id`.
 - `untitled` (bool) is present only when true: the chat was opened without a title and `title` is the placeholder `New chat`. The owner's first message in the chat (`POST /v1/sessions/{id}/turns`) replaces it with that message's first line, shortened, and clears `untitled`; so does a rename.
 - `running` (bool) is true while a live turn holds the chat, including while that turn is `paused` or `pausing`.
 - `run_state` (string) while a live turn holds the chat is `running`, `pausing`, `paused`, or `waiting_children` (`running` that is waiting on child runs). When nothing is live but a task is still pending, it is the pending task's state as [`GET /v1/sessions/{id}/run-state`](runs.md#get-v1sessionsidrun-state) derives it: `paused`, `interrupted`, or `blocked`. Otherwise `idle`.
@@ -3093,6 +3181,42 @@ Errors:
 
 Events: `bot.changed`, `sessions.changed`.
 
+### POST /v1/bots/{id}/chats
+
+Auth: any key (first user)
+Effect: Opens a new parallel conversation belonging to Bot `id` (primary or specialist) alongside its `main_session_id`. Ensures the Bot's `main_session_id` exists first. The new conversation runs with the Bot's full identity, memory, model, directory policy, and tool permissions, while `main_session_id` and `channel_chats` remain the pinned slots for incoming channel messages, cross-Bot `bot_send`, and fallback notices.
+
+Path: `id` a Bot id from `GET /v1/bots`.
+
+Request: optional JSON object of at most 4096 bytes (an empty body or `{}` is allowed).
+
+```json
+{ "title": "Release checklist" }
+```
+
+- `title` (string, optional). Trimmed and whitespace-collapsed, at most 100 characters. When omitted or empty, the chat gets the placeholder title `New chat` with `untitled: true`, and the owner's first message automatically names it.
+
+Response: `201` the new chat object with `thread: true`, `running: false`, and `run_state: "idle"`.
+
+```json
+{
+  "session_id": "2026-10-14T12-08-00_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b",
+  "title": "Release checklist",
+  "created": "2026-10-14T12:08:00Z",
+  "thread": true,
+  "running": false,
+  "run_state": "idle"
+}
+```
+
+Errors:
+
+- `400` invalid json or title longer than 100 characters
+- `404` bot not found
+- `500` the Bot list or state file cannot be used, or the chat could not be created
+
+Events: `bot.changed` and `sessions.changed`.
+
 ### GET /v1/bots/{id}/memory
 
 Auth: any key
@@ -3253,7 +3377,7 @@ Request:
 ```
 
 - `closed` (boolean, optional). Only a chat with `project_id` can be closed or opened again. Closing a chat that is already closed, or opening one that is open, changes nothing.
-- `title` (string, optional). Whitespace is collapsed; 1 to 100 characters. The current main chat cannot be renamed.
+- `title` (string, optional). Whitespace is collapsed; 1 to 100 characters. Any Bot chat, including the current main chat and parallel threads, can be renamed.
 - At least one of the two is required. The body is one JSON object of at most 4096 bytes.
 
 Response: `200` the chat as `chats` lists it.
@@ -3275,7 +3399,6 @@ Errors:
 
 - `400` closed or title is required. Also for a body that is not JSON or is larger than 4096 bytes.
 - `400` a Bot chat needs a title of at most 100 characters
-- `400` the main chat cannot be renamed
 - `400` only a Project's chats can be closed or opened again
 - `404` chat not found. The id is not a Bot chat, or its conversation is gone.
 - `409` closing the Bot main chat, a project's current Coordinator chat (`/new` sets that one aside instead), or the chat a channel kind is bound to now
@@ -3286,9 +3409,9 @@ Events: `bot.changed` on every change; `sessions.changed` for the chat when its 
 ### DELETE /v1/bot/chats/{id}
 
 Auth: any key
-Effect: Deletes a Bot chat other than the current main chat, and drops it from the profile. A branched side chat closes its lane and leaves the main chat's history in place. Deleting the chat a kind is bound to clears that binding; the kind's next message opens a new chat. Undelivered task reports that were aimed at this chat are aimed at the current main chat instead, with no channel reply.
+Effect: Deletes a Bot chat and drops it from the Bot's chat list. A branched side chat closes its lane and leaves the main chat's history in place. Deleting the chat a kind is bound to clears that binding; the kind's next message opens a new chat. Deleting the current main chat of a Bot that has at least one other live, unarchived active parallel thread promotes the first such thread to `main_session_id` before deleting the old chat; deleting a configured Bot's sole active main chat is refused with `409`. Undelivered task reports that were aimed at this chat are aimed at the current main chat instead, with no channel reply.
 
-Path: `id` session id of a chat in `chats`, other than the current main chat.
+Path: `id` session id of a Bot chat.
 
 Request: no body.
 
@@ -3300,8 +3423,9 @@ Response: `200`
 
 Errors:
 
-- `404` side chat not found. The id is not a Bot chat, or it is the current main chat. Set the main chat aside with `POST /v1/bot/chats/{id}/new` before deleting the earlier one.
+- `404` side chat not found. The id is not a Bot chat, or it is the main chat of an unconfigured primary Bot.
 - `404` session not found. The profile still lists the chat but the conversation is already gone. The next `GET /v1/bot` drops that record.
+- `409` cannot delete the Bot's only active conversation
 - `409` turn already running
 - `409` delete the side chats branched from this chat first: `<titles>`. Titles are comma-separated. This applies to a former main chat that still has branched side chats.
 - `409` this is the Coordinator chat of the Project `"<name>"`; start a new chat with /new, then delete this one
@@ -11592,7 +11716,8 @@ A list row can have `running: true` and `run_state: "paused"`. A leftover receip
 - `archived=true` with `all=1` lists the archived rows (the archived row shape plus `bot_id`) with the same rules, the former Bot chats and the specialists' archived chats included.
 - A row has these extra fields, all omitted when empty:
   - `role`: `main`, `channel:<kind>` or `coordinator`, the place the chat holds on its Bot (`bot_id`): a specialist's main chat and channel chats have `main` and `channel:<kind>` too, so a client tells the primary's from `bot_id` (the first Bot of `GET /v1/bots`). The primary's `main` only once it is configured (`GET /v1/bot` `configured`): before that, its main chat with messages is a row without a role, and an empty one is not listed. A lead's main chat is `coordinator`;
-  - `bot_id`: the Bot whose chat the row is: its pinned chats, the chats `/new` set aside, a specialist's every chat, and the side chats of these (a side chat: its base's Bot). Omitted for a plain conversation, including a scheduled run's own conversation (the run's `bot_id` is on `GET /v1/schedules`);
+  - `bot_id`: the Bot whose chat the row is: its pinned chats, its parallel threads, the chats `/new` set aside, a specialist's every chat, and the side chats of these (a side chat: its base's Bot). Omitted for a plain conversation, including a scheduled run's own conversation (the run's `bot_id` is on `GET /v1/schedules`);
+  - `thread`: `true` for an active parallel conversation owned by `bot_id` alongside its `main` chat (created via `POST /v1/bots/{id}/chats`, `role` is omitted);
   - `pinned_order`: the primary's chats only: `0` for its main chat, then `1`, `2`, … for its channel chats in kind order;
   - `project_id`: the workspace binding's Project;
   - `parent_session`: the conversation it was opened from;
@@ -11967,7 +12092,7 @@ Events: none.
 ### PATCH /v1/sessions/{id}
 
 Auth: any key
-Effect: Sets or clears the lane's title. Whitespace is trimmed and each run of whitespace, including newlines, becomes one space. A title longer than 100 Unicode code points is rejected. An empty result clears the title, and the list falls back to `first_message`. A lane handle names that lane's title. A Bot chat is renamed in the Bot's chat list instead, and its title cannot be cleared.
+Effect: Sets or clears the lane's title. Whitespace is trimmed and each run of whitespace, including newlines, becomes one space. A title longer than 100 Unicode code points is rejected. An empty result clears the title, and the list falls back to `first_message`. A lane handle names that lane's title. Any Bot chat (including a Bot's main chat and parallel threads) updates both the conversation title and the Bot's chat list, and its title cannot be cleared.
 
 Path: `id` session id or lane handle.
 
@@ -11996,7 +12121,6 @@ Errors:
 - `400` title is required
 - `400` title is too long (100 characters at most)
 - `400` a Bot chat needs a title
-- `400` this Bot conversation cannot be renamed
 - `500` the title could not be saved
 
 Events: `sessions.changed` when a non-Bot title actually changes. The same title again publishes nothing. A Bot rename always publishes `sessions.changed` and `bot.changed` (`bot.changed` has no `session_id`).
@@ -12004,7 +12128,7 @@ Events: `sessions.changed` when a non-Bot title actually changes. The same title
 ### DELETE /v1/sessions/{id}
 
 Auth: any key
-Effect: Deletes a main conversation and the files kept for it, cancelling and deleting any companion side chats that observe it. Deleting a companion side chat removes only that side chat (never the observed target conversation or its git worktree). A lane handle closes that lane only: its rows leave the open path, and the conversation and its other lanes stay. Closing a lane is refused while that lane's run slot is held. Deleting the whole conversation is refused while a lane is running or still has a task, and while Bot side chats branched from it still exist.
+Effect: Deletes a main conversation and the files kept for it, cancelling and deleting any companion side chats that observe it. Deleting a companion side chat removes only that side chat (never the observed target conversation or its git worktree). A lane handle closes that lane only: its rows leave the open path, and the conversation and its other lanes stay. Closing a lane is refused while that lane's run slot is held. Deleting the whole conversation is refused while a lane is running or still has a task, while Bot side chats branched from it still exist, or when it is a configured Bot's sole active main chat (when another live unarchived active parallel thread exists for that Bot, the first such thread is promoted to `main_session_id` before deleting the old chat).
 
 Path: `id` session id or lane handle.
 
