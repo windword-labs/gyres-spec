@@ -179,21 +179,9 @@ A line `<!-- gyres:bot-rules -->` that starts the text or follows a newline, and
 
 Rules are entries joined by a blank line, `---`, and a blank line. An entry the Bot writes is the rule, then a newline, then `— `, then the Core host's local date `YYYY-MM-DD`, then ` · `, then `Web`, `Feishu`, or `Discord`.
 
-`version` is the SHA-256 of the raw file bytes as 64 lowercase hex characters, or `""` when `content` is empty. Send it back on `PUT` to avoid overwriting a newer file.
+`version` is the SHA-256 of the raw file bytes as 64 lowercase hex characters, or `""` when `content` is empty. Send it back on `PUT` or `rollback` to avoid overwriting a newer file.
 
-`changes` is the Bot's own writes, newest first, at most the last 200. An owner save does not add one. Each change:
-
-- `id` (string), 16 lowercase hex characters.
-- `at` (string, UTC RFC3339).
-- `op` (string): `add`, `replace`, or `remove`.
-- `source` (string): `Web`, `Feishu`, or `Discord`.
-- `session_id` (string), the conversation the write came from, omitted when empty.
-- `old` (string), the full entry before a `replace` or `remove`, omitted otherwise.
-- `new` (string), the full entry after an `add` or `replace`, omitted otherwise.
-- `reason` (string), omitted when empty.
-- `undone_at` (string, UTC RFC3339), omitted until this change is undone. Undone changes stay in the list.
-
-`changes` is always an array. `[]` when there are none.
+The Bot-written rules section holds at most 8,000 Unicode characters when written by the Bot. Every content-changing write (owner `PUT`, Bot rule update, or rollback) appends a full-file snapshot to the Bot's rolling 10-version history (`GET /v1/bot/memory/history`, `POST /v1/bot/memory/rollback`, and the per-Bot `/v1/bots/{id}/memory/{history,rollback}` routes).
 
 ## Channels
 
@@ -358,7 +346,7 @@ Events: `bot.changed`. Also `sessions.changed` when this call creates the main c
 ### GET /v1/bot/memory
 
 Auth: any key
-Effect: Returns the memory file, its version, and the Bot's change log. Changes nothing.
+Effect: Returns the memory file and its version. Changes nothing.
 
 Request: no body.
 
@@ -367,23 +355,20 @@ Response: `200`
 ```json
 {
   "content": "Prefer concise research notes.",
-  "version": "ab3dde22904e89dda9261e2d905489478b3d23c55d3bb8612fcd3200fe0cbd1b",
-  "changes": []
+  "version": "ab3dde22904e89dda9261e2d905489478b3d23c55d3bb8612fcd3200fe0cbd1b"
 }
 ```
 
-`version` above is the SHA-256 of that exact `content`. An empty file uses `""`. See Memory for `content` and `changes`.
+`version` above is the SHA-256 of that exact `content`. An empty file uses `""`. Optional `consolidation` (`{last_at?, last_attempt?, writes_since, last_error?, last_summary?}`) is included once Bot rules have recorded writes or consolidation runs. See Memory.
 
-Errors:
-
-- `500` the change log could not be read, including when it is corrupt (`change log is corrupt: …`)
+Errors: none.
 
 Events: none.
 
 ### PUT /v1/bot/memory
 
 Auth: any key
-Effect: Replaces the whole memory file with `content`. Does not add a change-log entry. Bot conversations pick the new text up on their next turn.
+Effect: Replaces the whole memory file with `content` and records a rolling history snapshot when the content changes. Bot conversations pick the new text up on their next turn.
 
 Request:
 
@@ -394,7 +379,7 @@ Request:
 }
 ```
 
-- `content` (string). Stored exactly, including an empty string. The body is one JSON object of at most 262144 bytes. This save is not limited to 3000 characters; that limit applies to the Bot-written section when the Bot writes it and when an undo would grow it.
+- `content` (string). Stored exactly, including an empty string. The body is one JSON object of at most 262144 bytes. This save is not limited to 8000 characters; that limit applies to the Bot-written section when the Bot writes it.
 - `version` (string, optional). When present, it must equal the current version or the save is refused and the file is left unchanged. Omit it, or send JSON `null`, to save unconditionally. `""` matches only an empty file.
 - A client that edits the owner's notes and wants to keep the Bot-written rules must send the marker line and the rules after it as part of `content`.
 
@@ -404,33 +389,101 @@ Errors:
 
 - `400` invalid json. Also when the body is larger than 262144 bytes.
 - `409` Bot memory changed; reload before saving
-- `500` the file could not be written, or it was written but the view could not be read back (a corrupt change log). In the second case the new content is already stored and `bot.changed` was already sent.
+- `500` the file or history file could not be read or written
 
-Events: `bot.changed` after a successful write, including when the following read of the change log fails.
+Events: `bot.changed` after a successful write.
 
-### POST /v1/bot/memory/changes/{id}/undo
+### GET /v1/bot/memory/history
 
 Auth: any key
-Effect: Reverts one Bot write in the rules section and marks that change undone. The owner's notes are left as they are. Undoing an add removes that entry. Undoing a replace puts the old entry back. Undoing a remove appends the old entry.
-
-Path: `id` change id from `changes`.
+Effect: Returns up to 10 rolling full-file snapshots of the primary Bot's memory file, newest first. Changes nothing. The response sends `Cache-Control: no-store`.
 
 Request: no body.
 
-Response: `200` the memory view, same shape as `GET /v1/bot/memory`. `content` and `version` match the reverted file. The undone change stays in `changes` with `undone_at` set.
+Response: `200`
+
+```json
+{
+  "entries": [
+    {
+      "id": "a1b2c3d4e5f6789012345678",
+      "at": "2026-10-14T12:02:00Z",
+      "origin": "user",
+      "reason": "Owner edited memory",
+      "version": "ab3dde22904e89dda9261e2d905489478b3d23c55d3bb8612fcd3200fe0cbd1b",
+      "content": "Prefer concise research notes."
+    }
+  ]
+}
+```
+
+- `entries` is `[]` when no snapshots exist. Each entry has `id`, `at` (RFC 3339 UTC), `origin` (`initial`, `tool`, `user`, `consolidate`, or `rollback`), `reason`, optional `session_id`, `version` (SHA-256 hex of `content`, or `""` when empty), and `content`.
 
 Errors:
 
-- `404` change not found
-- `409` this change was already undone
-- `409` cannot undo: a later change touched this rule; undo that one first. A later change touches this one when either entry text (`old` or `new`, when non-empty) equals the other's.
-- `409` cannot undo: the rule was changed or removed since. An add or replace whose `new` entry is no longer the only exact copy, and a replace whose `old` entry is already present.
-- `409` cannot undo: the rule is already there. A remove whose `old` entry is already present.
-- `409` cannot undo: unknown change op
-- `409` cannot undo: the Bot-written section would exceed 3000 characters; merge or remove old rules first (replace/remove), then retry
-- `500` the file or the change log could not be read or written, including a corrupt change log
+- `500` the history file could not be read or is corrupt
 
-Events: `bot.changed` on success.
+Events: none.
+
+### POST /v1/bot/memory/rollback
+
+Auth: any key
+Effect: Restores the primary Bot's whole memory file to a recorded snapshot. When `version` is provided, it must match the current memory version. A content-changing rollback records a new `rollback` snapshot so rollback itself is reversible, and returns the updated memory view. The response sends `Cache-Control: no-store`.
+
+Request:
+
+```json
+{
+  "id": "a1b2c3d4e5f6789012345678",
+  "version": "ab3dde22904e89dda9261e2d905489478b3d23c55d3bb8612fcd3200fe0cbd1b"
+}
+```
+
+- `id` (string) is required.
+- `version` (string, optional). When present, it must equal the current memory version or the rollback is refused with `409`. Omit it, or send JSON `null`, to roll back unconditionally.
+
+Response: `200` the memory view, same shape as `GET /v1/bot/memory`.
+
+Errors:
+
+- `400` id is required, or invalid json
+- `404` history snapshot not found
+- `409` Bot memory changed; reload before saving
+- `500` the memory file or history file could not be read or written
+
+Events: `bot.changed` when the file content changed.
+
+### POST /v1/bot/memory/consolidate
+
+Auth: any key
+Effect: Runs slow-path consolidation immediately on the primary Bot's `bot_rules` section below `<!-- gyres:bot-rules -->`, leaving the owner's notes above the marker byte-for-byte untouched. If `bot_rules` is empty, returns a no-op without calling a model. Output is validated against the 8,000-character limit and the AI-write credential guard; when content changes, a `consolidate` history snapshot is recorded. The response sends `Cache-Control: no-store`.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "changed": true,
+  "summary": "Merged overlapping formatting rules.",
+  "content": "Owner notes.\n\n<!-- gyres:bot-rules -->\n\nConcise replies.\n— 2026-10-14 · Web\n",
+  "version": "ab3dde22904e89dda9261e2d905489478b3d23c55d3bb8612fcd3200fe0cbd1b",
+  "consolidation": {
+    "last_at": "2026-10-14T12:05:00Z",
+    "last_attempt": "2026-10-14T12:05:00Z",
+    "writes_since": 0,
+    "last_summary": "Merged overlapping formatting rules."
+  }
+}
+```
+
+Errors:
+
+- `409` Bot memory changed concurrently while consolidating; retry
+- `500` the memory or consolidation state file could not be read or written
+- `502` consolidation model unavailable, returned invalid output, exceeded 8,000 characters, or failed the credential guard
+
+Events: `bot.changed` when the file content changed.
 
 ### GET /v1/bots
 
@@ -643,7 +696,7 @@ Events: `bot.changed` and `sessions.changed`.
 ### GET /v1/bots/{id}/memory
 
 Auth: any key
-Effect: `GET /v1/bot/memory` for this Bot: its own memory file and change log. For the primary it is the same file as `/v1/bot/memory`.
+Effect: `GET /v1/bot/memory` for this Bot: its own memory file and version. For the primary it is the same file as `/v1/bot/memory`.
 
 Path: `id` a Bot id.
 
@@ -652,7 +705,7 @@ Response: `200` the memory view (see Memory).
 Errors:
 
 - `404` bot not found
-- `500` as `GET /v1/bot/memory`, or the Bot list cannot be used
+- `500` the Bot list cannot be used
 
 Events: none.
 
@@ -674,23 +727,59 @@ Errors:
 
 Events: `bot.changed`.
 
-### POST /v1/bots/{id}/memory/changes/{change}/undo
+### GET /v1/bots/{id}/memory/history
 
 Auth: any key
-Effect: `POST /v1/bot/memory/changes/{id}/undo` for this Bot's change log.
+Effect: `GET /v1/bot/memory/history` for this Bot's memory file. For the primary it reads the same history as `/v1/bot/memory/history`.
 
-Path: `id` a Bot id; `change` a change id from that Bot's `changes`.
+Path: `id` a Bot id.
 
 Request: no body.
 
-Response: `200` the memory view.
+Response: `200` `{ "entries": [...] }`, same shape as `GET /v1/bot/memory/history`.
 
 Errors:
 
-- `404` bot not found, or change not found
-- `409`, `500` as `POST /v1/bot/memory/changes/{id}/undo`
+- `404` bot not found
+- `500` as `GET /v1/bot/memory/history`, or the Bot list cannot be used
 
-Events: `bot.changed` on success.
+Events: none.
+
+### POST /v1/bots/{id}/memory/rollback
+
+Auth: any key
+Effect: `POST /v1/bot/memory/rollback` for this Bot's memory file.
+
+Path: `id` a Bot id.
+
+Request: as `POST /v1/bot/memory/rollback`.
+
+Response: `200` the memory view, same shape as `GET /v1/bots/{id}/memory`.
+
+Errors:
+
+- `400`, `409`, `500` as `POST /v1/bot/memory/rollback`
+- `404` bot not found, or history snapshot not found
+
+Events: `bot.changed` when the file content changed.
+
+### POST /v1/bots/{id}/memory/consolidate
+
+Auth: any key
+Effect: `POST /v1/bot/memory/consolidate` for this Bot's `bot_rules` section (preserving owner notes above `<!-- gyres:bot-rules -->` byte-for-byte). For the primary it consolidates the same memory as `/v1/bot/memory/consolidate`.
+
+Path: `id` a Bot id.
+
+Request: no body.
+
+Response: `200` same shape as `POST /v1/bot/memory/consolidate`.
+
+Errors:
+
+- `404` bot not found
+- `409`, `500`, `502` as `POST /v1/bot/memory/consolidate`, or the Bot list cannot be used
+
+Events: `bot.changed` when the file content changed.
 
 ### POST /v1/bot/chats
 

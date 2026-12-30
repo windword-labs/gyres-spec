@@ -16,6 +16,17 @@ Each entry:
     - What changed (endpoint, field or event).
       Migration: what a client must do.
 
+## api_version 11 (Gyres 1.10.0)
+
+- `POST /v1/memory/proposals/{id}` and the `state.proposals` field on `GET /v1/memory` and `PUT /v1/memory` are gone. Background memory reviews now apply `add`, `replace`, and `remove` directly, backed by rolling 10-version full-file snapshots.
+  Migration: stop calling `POST /v1/memory/proposals/{id}` or reading `state.proposals`; use `GET /v1/memory/user/history`, `GET /v1/memory/memory/history`, `POST /v1/memory/user/rollback`, and `POST /v1/memory/memory/rollback` (and the equivalent `/v1/projects/{project}/memory/{history,rollback}` routes) to inspect diffs and roll back changes.
+- `POST /v1/bot/memory/changes/{id}/undo`, `POST /v1/bots/{id}/memory/changes/{change}/undo`, and the `changes` field on `GET`/`PUT /v1/bot/memory` and `GET`/`PUT /v1/bots/{id}/memory` are gone.
+  Migration: stop calling the per-change undo routes or reading `changes`; use `GET`/`POST /v1/bot/memory/{history,rollback}` and `GET`/`POST /v1/bots/{id}/memory/{history,rollback}` instead.
+- All memory targets (`user`, `memory`, project memory `max_chars`, and Bot-written rules) now share a unified hard limit of 8,000 Unicode characters.
+  Migration: update client character-limit counters and validation to 8,000.
+- `state.config.interval` is removed from `GET /v1/memory` and `PUT /v1/memory` (legacy `PUT` bodies containing `config.interval` are ignored harmlessly). Background reviews now trigger via a 3-minute idle debounce, pre-compaction flush, `/new`, archive, and (when skill learning is enabled) 20 accumulated tool calls instead of a turn-count interval.
+  Migration: stop reading or rendering `config.interval` in memory settings.
+
 ## api_version 10 (unreleased)
 
 - `GET /v1/bot` now reports `side_chat_branches: false`, and `POST /v1/bot/chats`

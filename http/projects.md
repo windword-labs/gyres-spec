@@ -868,15 +868,16 @@ Response: `200`
 {
   "content": "Uses pnpm.",
   "version": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-  "max_chars": 2200,
+  "max_chars": 8000,
   "enabled": true
 }
 ```
 
 - `content` is the whole project memory file. A missing file is `""`. The text is not trimmed.
 - `version` is 64 lowercase hex characters. It covers this project's text together with the global memory texts, so a change to either makes a later save stale.
-- `max_chars` is `2200`.
+- `max_chars` is `8000`.
 - `enabled` is whether memory is turned on. The file is still returned when it is false.
+- `consolidation` (optional object) carries `{last_at?, last_attempt?, writes_since, last_error?, last_summary?}` once this project has recorded memory writes or consolidation runs.
 
 Errors:
 
@@ -904,7 +905,7 @@ Request:
 ```
 
 - The body is one JSON object of at most 65536 bytes.
-- `content` (string) is the whole file. Empty is allowed. At most 2200 characters. The text is stored as sent.
+- `content` (string) is the whole file. Empty is allowed. At most 8000 characters. The text is stored as sent.
 - Pieces of the previous text split on a line that is `---` with a blank line on each side, and no longer present in `content`, stay deleted: a later background review does not add that exact text back.
 - `version` (string) is required and must be non-empty. Use the `version` from the last read or the last successful save of this project.
 
@@ -918,9 +919,117 @@ Errors:
 - `400` invalid memory project ID
 - `404` project not found
 - `409` memory changed; refresh before saving
-- `409` maximum 2200 characters
+- `409` maximum 8000 characters
 - `409` the memory could not be saved (the message says why)
 - `500` the project list could not be read, or the memory was saved and the following read failed
+- `503` memory is unavailable
+
+Events: none.
+
+### GET /v1/projects/{project}/memory/history
+
+Auth: admin
+Effect: Returns up to 10 rolling full-file snapshots of this project's memory file, newest first. Changes nothing. The response sends `Cache-Control: no-store`.
+
+Path: `project` project id.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "entries": [
+    {
+      "id": "a1b2c3d4e5f6789012345678",
+      "at": "2026-10-14T12:02:00Z",
+      "origin": "user",
+      "reason": "Owner edited memory",
+      "version": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "content": "Uses pnpm."
+    }
+  ]
+}
+```
+
+- `entries` is `[]` when no snapshots exist. Each entry has `id`, `at` (RFC 3339 UTC), `origin` (`initial`, `tool`, `review`, `user`, `consolidate`, or `rollback`), `reason`, optional `session_id`, `version` (SHA-256 hex of `content`, or `""` when empty), and `content`.
+
+Errors:
+
+- `400` invalid memory project ID
+- `404` project not found
+- `500` the project list or memory history could not be read
+- `503` memory is unavailable
+
+Events: none.
+
+### POST /v1/projects/{project}/memory/rollback
+
+Auth: admin
+Effect: Restores this project's memory file to a recorded snapshot when `version` still matches the current snapshot. A content-changing rollback records a new `rollback` snapshot, marks dropped entries forgotten, invalidates pending reviews, and returns the updated `GET /v1/projects/{project}/memory` view. The response sends `Cache-Control: no-store`.
+
+Path: `project` project id.
+
+Request:
+
+```json
+{
+  "id": "a1b2c3d4e5f6789012345678",
+  "version": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
+- `id` and `version` are required and must be non-empty. The body is one JSON object of at most 65536 bytes.
+
+Response: `200`
+
+The same object as `GET /v1/projects/{project}/memory`.
+
+Errors:
+
+- `400` id and version are required, or invalid memory project ID
+- `404` project not found, or history snapshot not found
+- `409` memory changed; refresh before saving, or the snapshot exceeds 8000 characters
+- `500` the project list or memory history could not be read or written
+- `503` memory is unavailable
+
+Events: none.
+
+### POST /v1/projects/{project}/memory/consolidate
+
+Auth: admin
+Effect: Runs slow-path consolidation immediately on this project's memory file. Before calling the consolidation model, checks explicit local paths referenced in the file against the project's registered directories (safe against symlinks and directory traversal, without reading file contents) and flags missing paths so stale references are cleaned up. If the file is empty, returns a no-op without calling a model. Output is validated against the 8,000-character limit and the AI-write credential guard; when content changes, a `consolidate` history snapshot is recorded and pending reviews are invalidated. The response sends `Cache-Control: no-store`.
+
+Path: `project` project id.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "changed": true,
+  "summary": "Removed stale paths and merged build rules.",
+  "content": "Uses pnpm.",
+  "version": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "max_chars": 8000,
+  "enabled": true,
+  "consolidation": {
+    "last_at": "2026-10-14T12:05:00Z",
+    "last_attempt": "2026-10-14T12:05:00Z",
+    "writes_since": 0,
+    "last_summary": "Removed stale paths and merged build rules."
+  }
+}
+```
+
+Errors:
+
+- `400` invalid memory project ID
+- `404` project not found
+- `409` memory changed concurrently while consolidating; retry
+- `500` the project list or memory could not be read
+- `502` consolidation model unavailable, returned invalid output, exceeded 8,000 characters, or failed the credential guard
 - `503` memory is unavailable
 
 Events: none.

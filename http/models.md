@@ -108,7 +108,7 @@ Events: none.
 ### GET /v1/memory
 
 Auth: any key
-Effect: Returns the owner memory of the caller's user, for any key of that user, ordinary or administrator; no key reaches another user's memory: the snapshot, the review settings, and the pending proposals and review jobs. Each user has their own; a user who has never saved any gets empty texts and the default settings. Review transcripts are cleared before the response is sent. This is the owner memory, not one project's memory: project text is not in `snapshot`.
+Effect: Returns the owner memory of the caller's user, for any key of that user, ordinary or administrator; no key reaches another user's memory: the snapshot, the review settings, and the review jobs. Each user has their own; a user who has never saved any gets empty texts and the default settings. Review transcripts are cleared before the response is sent. This is the owner memory, not one project's memory: project text is not in `snapshot`.
 
 Request: no body.
 
@@ -126,28 +126,10 @@ Response: `200`
     "config": {
       "enabled": true,
       "review_enabled": true,
-      "interval": 10,
       "provider_id": "",
       "model": "",
       "skill_learning": false
     },
-    "proposals": [
-      {
-        "id": "a1b2c3d4e5f6789012345678",
-        "operation": {
-          "action": "add",
-          "target": "memory",
-          "content": "Ship notes go in the weekly file.",
-          "reason": "Stated as a standing rule."
-        },
-        "source": {
-          "session_id": "2026-10-14T12-02-00_550e8400-e29b-41d4-a716-446655440000",
-          "origin": "review"
-        },
-        "version": "0000000000000000000000000000000000000000000000000000000000000000",
-        "created_at": "2026-10-14T12:02:00Z"
-      }
-    ],
     "jobs": [
       {
         "id": "b1c2d3e4f506789012345678",
@@ -175,17 +157,144 @@ Response: `200`
 
 - `snapshot.user` and `snapshot.memory` are the two memory texts. Entries inside a text are separated by a blank line, `---`, and a blank line. `version` is the id of this text; send it back on `PUT /v1/memory`.
 - `state.generation` increases when an edit drops queued reviews.
-- `config.enabled` turns memory on. `review_enabled` turns the background review on. With no saved state both are true, and `interval` is 10. `interval` is how many completed turns pass before a review is queued. Empty `provider_id` and `model` together mean the review uses the conversation's model; a saved pair names one model. `skill_learning` adds skill writing to chat and to the review.
-- `proposals` is JSON `null` until the first proposal. `id` is 24 hexadecimal characters. `operation.action` is `add`, `replace` or `remove`. `operation.target` is `user`, `memory` or `project`. `add` carries `content`. `replace` carries `content` and `old_text`. `remove` carries `old_text`. `old_text` is one whole existing entry. `reason` is why it was proposed. `source.origin` is `chat`, `review` or `desktop`. `source` may also carry `session_id`, `message_id`, `project`, `project_id` and `review_generation`. `version` is the snapshot the proposal was made against. `created_at` is UTC.
+- `config.enabled` turns memory on. `review_enabled` turns the background review and automatic slow-path consolidation on. With no saved state both are true. Background reviews trigger after 3 minutes of conversation inactivity (debounced on every completed turn), before context compaction, when `/new` sets aside a Bot chat, on archive, and (when `skill_learning` is enabled) after 20 accumulated tool calls. Empty `provider_id` and `model` together mean the review uses the conversation's model; a saved pair names one model. Optional `consolidate_provider_id` and `consolidate_model` choose a dedicated native model for slow-path consolidation (both empty falls back to the Settings default native model). `skill_learning` adds skill writing to chat and to the review.
+- `consolidation` (optional object) maps scope keys (`"global"` and `"project:<id>"`) to `{last_at?, last_attempt?, writes_since, last_error?, last_summary?}` tracking dirty writes and the latest slow-path consolidation run.
 - `jobs` is JSON `null` until the first review. `transcript` is always `""` here. `status` is `pending`, `running`, `done`, `failed` or `superseded`. `attempts` counts runs. `error` is present after a failure; a review dropped because the owner edited memory says `Owner changed memory; older review discarded`. `next_attempt` is UTC, or `0001-01-01T00:00:00Z` when unset. `through` is the message the review has read through. `review_provider_id` and `review_model`, when present, are the model a running review was given. At most 50 finished jobs are kept.
 - `counters` maps a conversation id to `{count, last_message_id}` and, when skill learning is counting tool calls, `tools`. It is `{}` when empty.
-- `audit` is the latest 100 notes, oldest first once the cap is reached. Each note is `{at, action, target, source, detail}`. `action` is `edit`, `propose`, `approve`, `reject`, `add`, `replace`, `remove`, or `review_` plus a job status. A save made through `PUT /v1/memory` records `edit` with `source.origin` `desktop` and `detail` `Owner edited memory`.
-- `forgotten` lists opaque hashes of entries an edit removed, so a later review does not put the same entry back. JSON `null` until the first one.
+- `audit` is the latest 100 notes, oldest first once the cap is reached. Each note is `{at, action, target, source, detail}`. `action` is `edit`, `add`, `replace`, `remove`, `rollback`, or `review_` plus a job status. A save made through `PUT /v1/memory` records `edit` with `source.origin` `desktop` and `detail` `Owner edited memory`.
+- `forgotten` lists up to the 500 newest deduplicated opaque hashes of entries an edit or removal dropped, so a later review does not put the same entry back. JSON `null` until the first one.
 - `directory` is the absolute directory of this memory: `<home>/memories/owner` for the first user, `<home>/memories/<user id>` for any other, which exists only after that user's first save.
 
 Errors:
 
 - `500` memory could not be opened or read
+
+Events: none.
+
+### GET /v1/memory/user/history
+
+Auth: any key
+Effect: Returns up to 10 rolling full-file snapshots of the caller's user's `user` memory file, newest first. Changes nothing; reading a user who has never written memory leaves no directory behind. The response sends `Cache-Control: no-store`.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "entries": [
+    {
+      "id": "a1b2c3d4e5f6789012345678",
+      "at": "2026-10-14T12:02:00Z",
+      "origin": "user",
+      "reason": "Owner edited memory",
+      "version": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "content": "Prefers short answers."
+    }
+  ]
+}
+```
+
+- `entries` is `[]` when no snapshots have been recorded yet.
+- `id` is the snapshot identifier to pass to `POST /v1/memory/user/rollback`.
+- `at` is an RFC 3339 UTC timestamp.
+- `origin` is `initial` (seeded baseline before the first tracked change when existing text was non-empty), `tool`, `review`, `user`, `consolidate`, or `rollback`.
+- `session_id` is included when the write originated from a conversation turn or review.
+- `version` is the lowercase hex SHA-256 of `content`, or `""` when `content` is empty.
+- `content` is the full file text stored at that snapshot.
+
+Errors:
+
+- `500` memory or history could not be read
+
+Events: none.
+
+### GET /v1/memory/memory/history
+
+Auth: any key
+Effect: `GET /v1/memory/user/history` for the caller's user's cross-project `memory` file.
+
+Request: no body.
+
+Response: `200` `{ "entries": [...] }`, same shape as `GET /v1/memory/user/history`.
+
+Errors:
+
+- `500` memory or history could not be read
+
+Events: none.
+
+### POST /v1/memory/user/rollback
+
+Auth: any key
+Effect: Restores the caller's user's `user` memory file to a recorded snapshot when `version` still matches the current snapshot. A content-changing rollback records a new `rollback` snapshot (so rollback is reversible), marks dropped entries forgotten, invalidates pending reviews, and returns the updated `GET /v1/memory` view. The response sends `Cache-Control: no-store`.
+
+Request:
+
+```json
+{
+  "id": "a1b2c3d4e5f6789012345678",
+  "version": "0000000000000000000000000000000000000000000000000000000000000000"
+}
+```
+
+- `id` and `version` are both required and must be non-empty. Unknown fields are rejected.
+
+Response: `200`
+
+The same object as `GET /v1/memory`. Job `transcript` values are `""`.
+
+Errors:
+
+- `400` invalid settings request, or id and version are required
+- `404` history snapshot not found
+- `409` memory changed; refresh before saving, or the snapshot exceeds 8000 characters
+- `500` memory or history could not be read or written
+
+Events: none.
+
+### POST /v1/memory/memory/rollback
+
+Auth: any key
+Effect: `POST /v1/memory/user/rollback` for the caller's user's cross-project `memory` file.
+
+Request: as `POST /v1/memory/user/rollback`.
+
+Response: `200`
+
+The same object as `GET /v1/memory`. Job `transcript` values are `""`.
+
+Errors:
+
+- `400` invalid settings request, or id and version are required
+- `404` history snapshot not found
+- `409` memory changed; refresh before saving, or the snapshot exceeds 8000 characters
+- `500` memory or history could not be read or written
+
+Events: none.
+
+### POST /v1/memory/consolidate
+
+Auth: any key
+Effect: Runs slow-path consolidation immediately on the caller's user's global memory pair (`user` and `memory` together) to deduplicate entries, resolve contradictions, normalize relative dates, prune expired temporary states, and compact within 8,000 characters per file. If both files are empty, returns a no-op without calling a model. Output is validated against the 8,000-character limit and the AI-write credential guard before writing; when content changes, rolling history snapshots with origin `consolidate` are recorded and pending reviews are invalidated. The response sends `Cache-Control: no-store`.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "changed": true,
+  "summary": "Merged duplicate editor preferences and normalized dates.",
+  "view": { /* same object as GET /v1/memory */ }
+}
+```
+
+Errors:
+
+- `409` memory changed concurrently while consolidating; retry
+- `500` memory could not be opened or read
+- `502` consolidation model unavailable, returned invalid output, exceeded character limits, or failed the credential guard
 
 Events: none.
 
@@ -481,38 +590,6 @@ Errors:
 
 Events: none.
 
-### POST /v1/memory/proposals/{id}
-
-Auth: any key
-Effect: Approves or rejects one pending memory proposal of the caller's user (another user's is not found), then removes it. Approve applies the operation when `version` still matches the current text. A mismatch leaves the proposal in place. Reject removes it and changes no text. Refetch `GET /v1/memory`. Approving a `project` proposal writes that project's memory; this route's owner snapshot does not include project text.
-
-Path: `id` proposal id from `state.proposals`.
-
-Request:
-
-```json
-{ "approve": true }
-```
-
-- `approve` is required. `true` applies the proposal. `false` rejects it. Unknown fields are rejected.
-
-Response: `200`
-
-```json
-{ "ok": true }
-```
-
-Errors:
-
-- `400` invalid settings request
-- `400` approve required
-- `409` proposal not found
-- `409` memory changed since proposal; reject it and review current entries
-- `409` the operation does not apply: missing content, the entry is gone or not unique, the text would pass 1375 characters for user or 2200 for memory or project, the action or target is not one of the values above, or one operation contains more than one entry
-- `409` memory could not be opened
-
-Events: none.
-
 ### POST /v1/provider-settings/fetch
 
 Auth: admin
@@ -690,7 +767,7 @@ Events: none.
 ### PUT /v1/memory
 
 Auth: any key
-Effect: Replaces the caller's user's memory settings and the two memory texts, when `version` is still the one from `GET /v1/memory`. Proposals, jobs and audit are not part of the body. An edit that drops an existing entry records that entry as forgotten and marks queued, running and failed reviews `superseded`. Returns the same object as `GET /v1/memory`, including the new `version`. Use that `version` for the next save.
+Effect: Replaces the caller's user's memory settings and the two memory texts, when `version` is still the one from `GET /v1/memory`. Jobs and audit are not part of the body. An edit that drops an existing entry records that entry as forgotten and marks queued, running and failed reviews `superseded`. Returns the same object as `GET /v1/memory`, including the new `version`. Use that `version` for the next save.
 
 Request:
 
@@ -702,7 +779,6 @@ Request:
   "config": {
     "enabled": true,
     "review_enabled": true,
-    "interval": 10,
     "provider_id": "",
     "model": "",
     "skill_learning": false
@@ -711,9 +787,9 @@ Request:
 ```
 
 - `config`, `user`, `memory` and `version` are all required. `user` and `memory` may be `""`. `version` may not.
-- `config.interval` is an integer from 1 to 100. `provider_id` and `model` must both be set or both be empty. The route does not check that the model is on the provider list.
-- `user` is at most 1375 characters and `memory` at most 2200, counted in Unicode code points.
-- Unknown fields are rejected. The body is at most 128 KiB.
+- `provider_id` and `model` must both be set or both be empty; `consolidate_provider_id` and `consolidate_model` follow the same rule. The route does not check that the model is on the provider list. Legacy clients sending `config.interval` have that field ignored.
+- `user` and `memory` are each at most 8000 characters, counted in Unicode code points.
+- Unknown fields are rejected (other than the ignored legacy `config.interval`). The body is at most 128 KiB.
 
 Response: `200`
 
@@ -723,7 +799,6 @@ Errors:
 
 - `400` invalid settings request
 - `400` complete memory snapshot required
-- `409` review interval must be between 1 and 100
 - `409` choose both a provider and a model
 - `409` memory exceeds its character limit
 - `409` memory changed; refresh before saving
