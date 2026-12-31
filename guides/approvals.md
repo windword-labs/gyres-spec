@@ -124,7 +124,7 @@ curl -sS -X POST \
   http://127.0.0.1:15100/v1/sessions/2026-10-14T12-04-05_3f2a1b0c-4d5e-6789-abcd-ef0123456789/user-questions/018f3a2b-7c4d-7e5f-a6b7-8c9d0e1f2a3c/answer
 ```
 
-`200` is `{"ok":true}`. The run stream then sends `user_question_resolved` with `source` `user` or `timeout`, and `answers` mapping each question id to the chosen label. `source` `cancelled` means the wait was cancelled. `409` `question already resolved` or `question not found` means the batch is gone; refetch the list.
+`200` is `{"ok":true}`. The run stream then sends `user_question_resolved` with `source` `user` or `timeout`, and `answers` mapping each question id to the chosen label. `source` `superseded` means the owner replied directly in the conversation instead of answering the card, and `source` `cancelled` means the wait was cancelled. `409` `question already resolved` or `question not found` means the batch is gone; refetch the list.
 
 ## Edge cases
 

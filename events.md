@@ -831,8 +831,8 @@ When the native wait is cancelled:
 }
 ```
 
-- `source` is `user`, `timeout`, or `cancelled`.
-- `answers` is present on `user` and `timeout`. Omitted on the native `cancelled` frame.
+- `source` is `user`, `timeout`, `superseded` (the owner replied directly in the conversation instead of using the card), or `cancelled`.
+- `answers` is present on `user` and `timeout`, `null` on `superseded`, and omitted on the native `cancelled` frame.
 - `error` is the wait error. A non-empty `error` is accompanied by `failure`.
 - An external-agent question that is cancelled can instead send `source` as `""` and `answers` as `null`, with no `error`.
 

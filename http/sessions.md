@@ -77,13 +77,13 @@ A list row can have `running: true` and `run_state: "paused"`. A leftover receip
 
 `all=1` (exactly that string) selects the unified list (#2198), which a client reads once `GET /v1/bot` says `unified_chats: true`. Every conversation is one kind there; a Bot's main chat, its channel chats and a Project's Coordinator only hold a role. Every Bot's chats are rows, the primary's and the specialists' (`GET /v1/bots`), each with its `bot_id`:
 
-- Rows are every top-level conversation: the pinned chats, the Bot chats `/new` set aside, side and parallel chats, and the owner's conversations. A historical side chat branched from a listed conversation is a row of its own: its `session_id` is `<base>~<lane>`, it has no `first_message` or `message_count`, and its `modified` is its creation or its latest run's end. Rows stay newest `modified` first. Omitted: the supervisor's sessions, the Bot's hidden workers, a companion side chat whose observed target conversation still exists (query `observes=<session_id>` to list a conversation's companion side chats), and a child (a subagent's conversation, or one the Bot opened for a task) whose parent still exists. A child whose parent is gone is a row. A conversation the Bot only sent to is the owner's and is a row.
-- `parent=<session_id>` lists that conversation's children instead: its subagents' conversations, and the conversations and hidden workers the Bot opened for tasks it started (the supervisor's under the main chat). With `parent` the list is unified whether or not `all=1` is sent.
+- Rows are every top-level conversation: the pinned chats, the Bot chats `/new` set aside, side and parallel chats (including `visible: true` Bot task threads), explicit `visible: true` (`!unlisted`) workspace/external-agent Bot task conversations, and the owner's conversations. A historical side chat branched from a listed conversation is a row of its own: its `session_id` is `<base>~<lane>`, it has no `first_message` or `message_count`, and its `modified` is its creation or its latest run's end. Rows stay newest `modified` first. Omitted: the supervisor's sessions, the Bot's hidden tasks and unlisted workers, a companion side chat whose observed target conversation still exists (query `observes=<session_id>` to list a conversation's companion side chats), and a subagent child whose parent still exists. A subagent child whose parent is gone is a row. A conversation the Bot only sent to is the owner's and is a row.
+- `parent=<session_id>` lists that conversation's children instead: its subagents' conversations, and the hidden tasks and unlisted workers the Bot opened for tasks it started (the supervisor's under the main chat). With `parent` the list is unified whether or not `all=1` is sent.
 - `archived=true` with `all=1` lists the archived rows (the archived row shape plus `bot_id`) with the same rules, the former Bot chats and the specialists' archived chats included.
 - A row has these extra fields, all omitted when empty:
   - `role`: `main`, `channel:<kind>` or `coordinator`, the place the chat holds on its Bot (`bot_id`): a specialist's main chat and channel chats have `main` and `channel:<kind>` too, so a client tells the primary's from `bot_id` (the first Bot of `GET /v1/bots`). The primary's `main` only once it is configured (`GET /v1/bot` `configured`): before that, its main chat with messages is a row without a role, and an empty one is not listed. A lead's main chat is `coordinator`;
   - `bot_id`: the Bot whose chat the row is: its pinned chats, its parallel threads, the chats `/new` set aside, a specialist's every chat, and the side chats of these (a side chat: its base's Bot). Omitted for a plain conversation, including a scheduled run's own conversation (the run's `bot_id` is on `GET /v1/schedules`);
-  - `thread`: `true` for an active parallel conversation owned by `bot_id` alongside its `main` chat (created via `POST /v1/bots/{id}/chats`, `role` is omitted);
+  - `thread`: `true` for an active parallel conversation owned by `bot_id` alongside its `main` chat (created via `POST /v1/bots/{id}/chats` or a native / cross-Bot `bot_task create` with `visible: true`, `role` is omitted);
   - `pinned_order`: the primary's chats only: `0` for its main chat, then `1`, `2`, … for its channel chats in kind order;
   - `project_id`: the workspace binding's Project;
   - `parent_session`: the conversation it was opened from;
@@ -160,10 +160,10 @@ Without `all` or `parent` the list is unchanged, and so is `GET /v1/bot`'s `chat
 `origin` is a Bot origin, unless a Codex, Grok or Claude binding carries a terminal origin, which replaces it. pi does not set `origin`.
 
 ```json
-{ "source": "bot", "bot_session_id": "2026-10-14T11-00-00_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "task_id": "bot_0123456789abcdef0123456789abcdef" }
+{ "source": "bot", "bot_session_id": "2026-10-14T11-00-00_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "task_id": "bot_0123456789abcdef0123456789abcdef", "dispatcher_bot_id": "bot-0123456789abcdef" }
 ```
 
-A Bot origin is present when a visible task that has not been adopted opened the conversation. `source` is `bot`.
+A Bot origin is present when a visible task that has not been adopted opened the conversation. `source` is `bot`; `dispatcher_bot_id` is omitted when unavailable.
 
 ```json
 {

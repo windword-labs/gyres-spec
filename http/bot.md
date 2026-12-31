@@ -30,7 +30,7 @@ A successful body is `application/json`. An error body is `{"error":"<message>",
 - `avatar` (object): the primary's avatar, as in the Bot list. Absent while the Bot list cannot be used.
 - `tools_off` (array of strings, always present): the tool classes turned off for this Bot, as in the Bot list. Always `[]` for the primary, which cannot be restricted.
 - `unseen` (string, always present): the primary's main chat's unseen result, as in the Bot list. `""` while it has none or there is no main chat yet.
-- `last_message` (string) and `last_message_at` (string, UTC RFC3339): the newest user or assistant text across the primary's main chat and its channel chats, and when it was written, as in the Bot list. Both are absent while those chats have no such message.
+- `last_message` (string) and `last_message_at` (string, UTC RFC3339): the newest visible user or assistant text of the primary's main chat, and when it was written, as in the Bot list. Both are absent while the main chat has no such message.
 
 A session id is UTC time `YYYY-MM-DDTHH-MM-SS`, then `_`, then a UUID. Example: `2026-10-14T12-02-00_3f1c2a90-7b6e-4d11-8a55-0c1e2d3f4a5b`.
 
@@ -62,7 +62,7 @@ Each Bot in the list:
 - `configured`, `name`, `description`, `main_session_id`, `bot_provider_id`, `bot_model`, `bot_reasoning_effort`, `task_provider_id`, `task_model`, `task_reasoning_effort`, `chats`: as in Profile. A specialist is always `configured` and always has a main chat, created with it. A Bot whose `bot_provider_id` and `bot_model` are `""` follows the Settings default, the primary and specialists alike; `PUT /v1/bots/{id}` with both `""` clears a Bot's model, and omitting them keeps it.
 - `project_id` (string): the project a specialist is bound to; `""` for none and always for the primary.
 - `lead_of` (string): present when the Bot is that project's lead.
-- `last_message` (string) and `last_message_at` (string, UTC RFC3339): the newest user or assistant text across the Bot's main chat and its channel chats (`channel_chats`), on one line (white space collapsed) and cut at 160 characters with `…`, and when it was written. Tool calls, tool results and Core's own notices are skipped. Both are absent while those chats have no such message. Use them for a list preview; the transcript is the source of truth.
+- `last_message` (string) and `last_message_at` (string, UTC RFC3339): the newest visible user or assistant text of the Bot's main chat (`main_session_id`, never mixing in `channel_chats`), on one line (white space collapsed) and cut at 160 characters with `…`, and when it was written. Tool calls, tool results, non-answer assistant rows (`malformed_tool_call`, `degenerate`, `failed_attempt`, `compaction_summary`, `scratchpad_collapse`), and Core's own notices are skipped. Both are absent while the main chat has no such message. Use them for a list preview; the transcript is the source of truth.
 - `unseen` (string, always present): `""`, `result` or `failed`: the Bot's main chat's `unseen`, exactly as that conversation's row on the conversation list would show it (see the sessions reference). A lead's main chat is its project's Coordinator chat. Only the main chat counts: replies in its channel chats (read in the channel app), side chats and earlier chats do not, so opening the main chat and marking it seen (`POST /v1/sessions/{id}/seen`) always clears it. A new Bot's greeting is a reply like any other and shows as `result` until its main chat is marked seen. A scheduled result delivered into the main chat without a turn leaves no mark; the plan's own conversation carries it. `""` for a Bot without a main chat. Core sends `bot.changed` when it changes: a run of the main chat ends, or the chat is marked seen. Older Cores omit it.
 - `error` (string): present only when this Bot's stored state could not be read at start; its changes are refused until the file is repaired and Core restarts.
 - `system_prompt` (string): on `GET`, `PUT` and `POST` of one Bot only, not in the list.
@@ -105,7 +105,7 @@ Each chat:
 - `result` (string) is present when `completed`: the last assistant text, or `Task completed. Open the task session for the full transcript.` when that text is empty.
 - `error` (string) is present when `failed`. It is the run's error, or `task stopped` when the run was aborted and reported no error. A task already set to `cancelled` is left as `cancelled`.
 - `created` and `updated` (strings, UTC `YYYY-MM-DDTHH:MM:SSZ`).
-- `visible` (bool) is present and true when the task runs in an ordinary conversation the owner can open: a visible task, or a hidden worker. `POST /v1/bot/tasks` does not set it. Those tasks are not created by this route.
+- `visible` (bool) is present and true when the task runs in a visible conversation (a `thread: true` parallel thread under its owning Bot for pure native / cross-Bot visible tasks, or an ordinary conversation when targeting a project, directory, worktree, external agent or custom model) or an unlisted worker (`unlisted: true`).
 - `unlisted` (bool) is present and true on a hidden worker: a task the Bot started hidden but in a project or directory, on an external agent or on a named model (in a project's Coordinator chat, every hidden task, in that project). Its conversation is an ordinary one (no Bot prompt or tools; the Bot can send it more messages), yet it is omitted from `GET /v1/sessions`, archived included. List a project's workers with `GET /v1/projects/{project}/activity`; open one by its `session_id` as an ordinary conversation.
 - `project_id` and `cwd` (strings) are present when the task's conversation works in a project or a directory.
 - `adopted` (bool) is present and true when the Bot sent into an existing conversation it did not open. `prompt` is then `""`.
@@ -115,7 +115,7 @@ Each chat:
 - `report` (bool) is present and true on a hidden task whose outcome is reported back to the requesting chat (every hidden task created since #1507).
 - `reply` (object) is present when the request arrived from a channel: `channel` (kind), `chat_id`, and `message_id`. Absent means the request came from the app.
 - `dispatcher_bot_id` (string) is present on tasks a Bot started since Bot-to-Bot dispatch: the id (`GET /v1/bots`) of the Bot whose conversation started it.
-- `target_bot_id` (string) is present on a task handed to another Bot: that Bot's id. Its conversation is a hidden Bot session.
+- `target_bot_id` (string) is present on a task handed to another Bot: that Bot's id. Its conversation is a hidden Bot session by default, or an active `thread: true` parallel conversation owned by that Bot when `visible` is true.
 - `dispatch_chain` (array of strings) is present on a task handed to another Bot, and on a task started while handling one: the Bot ids the work passed through since the owner's message, in order, the target last.
 
 ## Agenda
@@ -228,15 +228,15 @@ Display fields. A value resolves, first one set wins, from the kind override, th
 | `reasoning_style` | string | `code`, `blockquote`, `subtext` | `code` | Discord `subtext` |
 | `interim_assistant_messages` | bool | | true | true |
 | `long_running_notifications` | bool | | true | true |
-| `cleanup_progress` | bool | | false | none |
+| `cleanup_progress` | bool | | true | none |
 | `tool_preview_length` | int | 0 through 100000 | 0 | Feishu and Discord 40 |
 | `tool_progress_command` | bool | global only | false | none |
 | `busy_input_mode` | string | `steer`, `queue`, `interrupt` | `steer` | none |
 | `followup_grace_seconds` | number | 0 through 60 | 3 | none |
 
-`tool_progress` is how much tool activity a channel shows: `off` none, `new` when the tool changes, `all` every call, `verbose` every call with its arguments, `log` nothing in the chat. `accumulate` edits one progress message; `separate` sends one message per line. `tool_progress_command` lets the owner send `/verbose` in the channel, which moves that kind's `tool_progress` one step along `off`, `new`, `all`, `verbose`, `log`, then back to `off`, and saves the step as the kind's override. `busy_input_mode` is what a direct message does while that kind's chat is busy: `steer` adds the message to the running turn or waits if that is refused, `queue` waits, `interrupt` stops the running turn (it waits instead when that chat has subagents or is compacting). `followup_grace_seconds` is how long after a turn starts a new message waits instead of interrupting; `0` turns that off.
+`tool_progress` is how much tool activity a channel shows: `off` none, `new` when the tool changes, `all` every call, `verbose` every call with its arguments, `log` nothing in the chat. `accumulate` edits one bounded progress draft in place (folding in interim narration when `interim_assistant_messages` is true); `separate` sends one message per item. When `cleanup_progress` is true, progress messages are deleted once the final reply lands (kept on failure or cancellation); the persisted session transcript is never modified. `tool_progress_command` lets the owner send `/verbose` in the channel, which moves that kind's `tool_progress` one step along `off`, `new`, `all`, `verbose`, `log`, then back to `off`, and saves the step as the kind's override. `busy_input_mode` is what a direct message does while that kind's chat is busy: `steer` adds the message to the running turn or waits if that is refused, `queue` waits, `interrupt` stops the running turn (it waits instead when that chat has subagents or is compacting). `followup_grace_seconds` is how long after a turn starts a new message waits instead of interrupting; `0` turns that off.
 
-`display.builtin` is the global built-in column: `tool_progress` `all`, `tool_progress_grouping` `accumulate`, `show_reasoning` false, `reasoning_style` `code`, `interim_assistant_messages` true, `long_running_notifications` true, `cleanup_progress` false, `tool_preview_length` 0, `tool_progress_command` false, `busy_input_mode` `steer`, `followup_grace_seconds` 3.
+`display.builtin` is the global built-in column: `tool_progress` `all`, `tool_progress_grouping` `accumulate`, `show_reasoning` false, `reasoning_style` `code`, `interim_assistant_messages` true, `long_running_notifications` true, `cleanup_progress` true, `tool_preview_length` 0, `tool_progress_command` false, `busy_input_mode` `steer`, `followup_grace_seconds` 3.
 
 A `PUT` of `display` replaces the whole stored object. A field left out is cleared, not kept. `{"display":{}}` clears it. Unknown fields are rejected.
 
@@ -1157,7 +1157,7 @@ Response: `200`
       "reasoning_style": "code",
       "interim_assistant_messages": true,
       "long_running_notifications": true,
-      "cleanup_progress": false,
+      "cleanup_progress": true,
       "tool_preview_length": 0,
       "tool_progress_command": false,
       "busy_input_mode": "steer",
@@ -1179,7 +1179,7 @@ Response: `200`
           "reasoning_style": "code",
           "interim_assistant_messages": true,
           "long_running_notifications": true,
-          "cleanup_progress": false,
+          "cleanup_progress": true,
           "tool_preview_length": 40,
           "tool_progress_command": false,
           "busy_input_mode": "steer",
@@ -1192,7 +1192,7 @@ Response: `200`
           "reasoning_style": "code",
           "interim_assistant_messages": true,
           "long_running_notifications": true,
-          "cleanup_progress": false,
+          "cleanup_progress": true,
           "tool_preview_length": 40,
           "tool_progress_command": false,
           "busy_input_mode": "steer",
@@ -1214,7 +1214,7 @@ Response: `200`
           "reasoning_style": "subtext",
           "interim_assistant_messages": true,
           "long_running_notifications": true,
-          "cleanup_progress": false,
+          "cleanup_progress": true,
           "tool_preview_length": 40,
           "tool_progress_command": false,
           "busy_input_mode": "steer",
@@ -1227,7 +1227,7 @@ Response: `200`
           "reasoning_style": "subtext",
           "interim_assistant_messages": true,
           "long_running_notifications": true,
-          "cleanup_progress": false,
+          "cleanup_progress": true,
           "tool_preview_length": 40,
           "tool_progress_command": false,
           "busy_input_mode": "steer",
