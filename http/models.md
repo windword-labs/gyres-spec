@@ -12,7 +12,7 @@ The Settings default is one provider and that provider's first active model. `GE
 
 `reasoning_effort` may be empty (the model's default) or an effort/thinking value supported by that model (such as `none`, `on`, `low`, `medium`, `high`). `speed` is empty on this default (`speed` elsewhere is a service-tier id).
 
-External agents use the provider ids `local-codex`, `local-grok`, `local-pi`, `local-claude`, `local-cursor` and `local-dsh`. They are not providers. The default model, the fallback chain and `POST /v1/complete` refuse them.
+External agents use the provider ids `local-codex`, `local-grok`, `local-pi`, `local-claude`, `local-cursor` and `local-dsh`. They are not providers. The default model, the utility model, the fallback chain and `POST /v1/complete` refuse them.
 
 ### GET /v1/chat-defaults
 
@@ -157,7 +157,7 @@ Response: `200`
 
 - `snapshot.user` and `snapshot.memory` are the two memory texts. Entries inside a text are separated by a blank line, `---`, and a blank line. `version` is the id of this text; send it back on `PUT /v1/memory`.
 - `state.generation` increases when an edit drops queued reviews.
-- `config.enabled` turns memory on. `review_enabled` turns the background review and automatic slow-path consolidation on. With no saved state both are true. Background reviews trigger after 3 minutes of conversation inactivity (debounced on every completed turn), before context compaction, when `/new` sets aside a Bot chat, on archive, and (when `skill_learning` is enabled) after 20 accumulated tool calls. Empty `provider_id` and `model` together mean the review uses the conversation's model; a saved pair names one model. Optional `consolidate_provider_id` and `consolidate_model` choose a dedicated native model for slow-path consolidation (both empty falls back to the Settings default native model). `skill_learning` adds skill writing to chat and to the review.
+- `config.enabled` turns memory on. `review_enabled` turns the background review and automatic slow-path consolidation on. With no saved state both are true. Background reviews trigger after 3 minutes of conversation inactivity (debounced on every completed turn), before context compaction, when `/new` sets aside a Bot chat, on archive, and (when `skill_learning` is enabled) after 20 accumulated tool calls. Empty `provider_id` and `model` together mean the review uses the global Utility Model when configured and available, otherwise the conversation's model (or the Settings default for external-agent sessions); a saved pair overrides that choice. Optional `consolidate_provider_id` and `consolidate_model` choose a dedicated native model for slow-path consolidation (both empty falls back to the Settings default native model). `skill_learning` adds skill writing to chat and to the review.
 - `consolidation` (optional object) maps scope keys (`"global"` and `"project:<id>"`) to `{last_at?, last_attempt?, writes_since, last_error?, last_summary?}` tracking dirty writes and the latest slow-path consolidation run.
 - `jobs` is JSON `null` until the first review. `transcript` is always `""` here. `status` is `pending`, `running`, `done`, `failed` or `superseded`. `attempts` counts runs. `error` is present after a failure; a review dropped because the owner edited memory says `Owner changed memory; older review discarded`. `next_attempt` is UTC, or `0001-01-01T00:00:00Z` when unset. `through` is the message the review has read through. `review_provider_id` and `review_model`, when present, are the model a running review was given. At most 50 finished jobs are kept.
 - `counters` maps a conversation id to `{count, last_message_id}` and, when skill learning is counting tool calls, `tools`. It is `{}` when empty.
@@ -504,10 +504,38 @@ Errors:
 
 Events: none.
 
+### GET /v1/utility-model
+
+Auth: any key
+Effect: Returns the optional global Utility Model used by lightweight background tasks (memory observer reviews, auto-approval classification, auto-effort classification, conversation recaps, incident summary preparation, and `POST /v1/complete` requests with `model_tier: "utility"`). The setting is explicit-only: Core never auto-picks a model when unset.
+
+Request: no body.
+
+Response: `200`
+
+```json
+{
+  "provider_id": "acme",
+  "model": "demo-small",
+  "configured": true,
+  "available": true
+}
+```
+
+- `provider_id` and `model` are the saved pair, or both `""` when unset.
+- `configured` is `true` when both `provider_id` and `model` are saved.
+- `available` is `true` when `configured` is `true` and the saved pair currently resolves to an active model of an enabled provider. When `configured` is `true` and `available` is `false`, lightweight callers fall back to the conversation or Settings default model until the provider/model is restored or changed.
+
+Errors:
+
+- `500` Core has no home directory, or the setting could not be read
+
+Events: none.
+
 ### POST /v1/complete
 
 Auth: admin
-Effect: Runs one model turn for an existing conversation and returns the whole reply as text. There are no tools and no stream. The call is limited to 90 seconds and is recorded on that conversation's usage. The model is the one Core would call for the conversation (an external-agent conversation uses the Settings default when that default is a usable provider model). `provider_id`, `model` and `reasoning_effort` replace that choice when they are non-empty.
+Effect: Runs one model turn for an existing conversation and returns the whole reply as text. There are no tools and no stream. The call is limited to 90 seconds and is recorded on that conversation's usage. When `provider_id` and `model` are omitted and `model_tier` is `"utility"`, Core uses the configured global Utility Model when available and falls back to the conversation's Core-callable model (applying the model's lowest verified reasoning effort when `reasoning_effort` is omitted). Otherwise the model is the one Core would call for the conversation (an external-agent conversation uses the Settings default when that default is a usable provider model). Explicit `provider_id`, `model` and `reasoning_effort` replace that choice when non-empty. When `fork_prompt` is non-empty and the resolved provider+model matches the conversation's last completed native turn within the hot-cache window (5 minutes) with sufficient compaction headroom, Core runs a read-only tail-append fork over the session's cached prefix with tool execution disabled (falling back automatically to the standalone `system` and `messages` payload if ineligible or if the fork attempt fails).
 
 Request:
 
@@ -517,6 +545,8 @@ Request:
   "purpose": "summarize",
   "system": "Answer in one sentence.",
   "max_tokens": 1024,
+  "model_tier": "utility",
+  "fork_prompt": "Summarize the conversation above in one sentence. Do not use tools.",
   "messages": [
     { "role": "user", "text": "Where did the work stop?" }
   ]
@@ -527,7 +557,9 @@ Request:
 - `purpose` is required. It is 1 to 32 characters: a lowercase letter, then lowercase letters, digits or underscores. It must not be `chat`, `compaction`, `memory_review` or `recap`.
 - `system` is optional. `messages` is required. Each item is `role` (`user`, `assistant` or `system`) and `text`. `system` roles are appended to `system`, separated by a blank line. The last `user` or `assistant` item must be `user`, and there must be one.
 - `max_tokens` defaults to 1024 when omitted or 0, and cannot be above 4096.
-- `provider_id` and `model` optionally name an active model of an enabled provider. A non-empty `reasoning_effort` is rejected. Unknown fields are rejected. The body is at most 1 MiB.
+- `model_tier` is optional: `""` (default) or `"utility"`. Ignored when `provider_id` or `model` is explicitly passed.
+- `fork_prompt` is optional: a concise user-role tail instruction used when Core can reuse the session's hot native prompt-cache prefix read-only without mutating conversation history. `system` and `messages` remain required as the standalone fallback payload.
+- `provider_id` and `model` optionally name an active model of an enabled provider. `reasoning_effort` optionally names a reasoning effort supported by that model. Unknown fields are rejected. The body is at most 1 MiB.
 
 Response: `200`
 
@@ -555,9 +587,10 @@ Errors:
 - `400` session_id is required: usage is recorded on a conversation
 - `400` purpose must match `^[a-z][a-z0-9_]{0,31}$` and not be one of Core's (`chat`, `compaction`, `memory_review`, `recap`)
 - `400` max_tokens is at most 4096
+- `400` model_tier must be empty or "utility"
 - `400` message role must be user, assistant or system
 - `400` messages must end with a user message
-- `400` `model <provider_id>/<model>: <reason>` when that model is an external agent, is not an active model of an enabled provider, names a reasoning effort, or has a base URL or API format Core cannot call
+- `400` `model <provider_id>/<model>: <reason>` when that model is an external agent, is not an active model of an enabled provider, names an unsupported reasoning effort, or has a base URL or API format Core cannot call
 - `404` session not found
 - `409` no model Core can call for this conversation: set a Settings default model or pass provider_id and model
 - `429` too many completions are already running (at most 4 at once)
@@ -1059,5 +1092,39 @@ Errors:
 
 - `400` mode must be steer, queue, or interrupt
 - `500` Core has no home directory, or the setting could not be saved
+
+Events: none.
+
+### PUT /v1/utility-model
+
+Auth: admin
+Effect: Sets or clears the optional global Utility Model used by lightweight background tasks. Supply both `provider_id` and `model` to configure an active model of an enabled provider, or leave both empty to clear the setting. Returns the same object as `GET /v1/utility-model`.
+
+Request:
+
+```json
+{
+  "provider_id": "acme",
+  "model": "demo-small"
+}
+```
+
+- `provider_id` and `model` must both be set or both be empty (sending `{}` or `{"provider_id":"","model":""}` clears the setting).
+- External agents (`local-*` or agent executor names) and plugin models (`plugin:*`) are refused.
+- When set, the pair must match an active model of an enabled provider.
+- Unknown fields are rejected. The body is at most 128 KiB.
+
+Response: `200`
+
+The body is the `GET /v1/utility-model` object after the save.
+
+Errors:
+
+- `400` invalid settings request
+- `400` provider_id and model must both be set or both be empty
+- `400` utility model must be a configured provider model, not an external agent
+- `400` utility model must be a configured provider model, not a plugin
+- `400` not an active model of an enabled provider: `<provider_id>/<model>`
+- `500` Core has no home directory, or the setting could not be saved or read
 
 Events: none.
